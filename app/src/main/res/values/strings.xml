@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">SelaiBazar</string>
+    <string name="notif_channel_orders_name">Order Updates</string>
+    <string name="notif_channel_orders_desc">Order confirmations, shipping status, and delivery OTP alerts</string>
+    <string name="notif_channel_offers_name">Offers &amp; Restock Alerts</string>
+    <string name="notif_channel_offers_desc">Flash sales, restock alerts, coupons, and new arrivals from SelaiBazar</string>
+</resources>
+

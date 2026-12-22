@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Authenticated customer profile synced to Firestore",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Customer display name"
+        },
+        "email": {
+          "type": "string",
+          "description": "Customer email address"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "WishlistItemDoc": {
+      "title": "WishlistItemDoc",
+      "description": "Product saved in the customer wishlist",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID"
+        },
+        "productId": {
+          "type": "string",
+          "description": "Catalog product identifier"
+        },
+        "title": {
+          "type": "string",
+          "description": "Optional product title snapshot"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "productId", "createdAt", "updatedAt"]
+    },
+    "CartItemDoc": {
+      "title": "CartItemDoc",
+      "description": "Cart line item synced across customer devices",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID"
+        },
+        "productId": {
+          "type": "string",
+          "description": "Catalog product ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Product title"
+        },
+        "color": {
+          "type": "string",
+          "description": "Selected color variant"
+        },
+        "size": {
+          "type": "string",
+          "description": "Selected size variant"
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Line item quantity"
+        },
+        "unitPrice": {
+          "type": "integer",
+          "description": "Unit selling price in INR"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": ["userId", "productId", "title", "quantity", "unitPrice", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private customer profile owned by authenticated userId"
+    },
+    "/users/{userId}/wishlist/{productId}": {
+      "schema": { "$ref": "#/entities/WishlistItemDoc" },
+      "description": "Private wishlist items synced per user"
+    },
+    "/users/{userId}/cart/{itemKey}": {
+      "schema": { "$ref": "#/entities/CartItemDoc" },
+      "description": "Private cart items synced per user"
+    }
+  }
+}

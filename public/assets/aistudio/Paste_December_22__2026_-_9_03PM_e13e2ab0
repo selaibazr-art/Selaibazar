@@ -1,0 +1,2863 @@
+/**
+ * ============================================================================
+ * SELAIBAZAR MAIN ORDERS, AUTH, COINS, RETURNS, PUSH & SHIPROCKET BACKEND (Code.gs)
+ * ============================================================================
+ * Complete, Syntax-Free & Hardened Edition:
+ * 1. Server-Side Catalog Price, Size Price, Live Stock, Delivery Zone & MOQ Verification
+ * 2. Server-Side Coupon & SelaiBazar Coins Redemption Cap Verification
+ * 3. Mandatory Customer Login Session Verification for Orders & Payments
+ * 4. Auto-Save Checkout Address (with Landmark, Area, District, State & PIN) to Customer Profile
+ * 5. Prepaid 4-Digit Delivery Security OTP + Backup Tab (DeliveryOTPLogs)
+ * 6. Automatic Customer Email + FCM Push + In-App Bell Notifications
+ * ============================================================================
+ */
+
+var CONFIG = {
+  STORE_NAME: "SelaiBazar",
+  STORE_DOMAIN: "https://www.selaibazar.com",
+  PRODUCTS_API_URL: "https://script.google.com/macros/s/AKfycbyc3aSSLnNimu4_APrp1QUaEyWl7ZVK75YGpbsV38OovG75vOtuWdHVNjvt0JCrrd01Tw/exec",
+  ADMIN_SECRET: "ZOYVIX_ADMIN_2026",
+  ADMIN_PIN: "713142",
+  ADMIN_TOKEN_TTL_SEC: 24 * 60 * 60,
+  PICKUP_PINCODE: "713142",
+
+  /* Fast2SMS API Key */
+  FAST2SMS_API_KEY: "YOUR_FAST2SMS_API_KEY",
+  OTP_EXPIRY_MINUTES: 10,
+
+  /* PhonePe Payment Gateway Config (Replace with Live Credentials when active) */
+  PHONEPE_ENV: "PRODUCTION",
+  PHONEPE_MERCHANT_ID: "YOUR_PHONEPE_MERCHANT_ID",
+  PHONEPE_SALT_KEY: "YOUR_PHONEPE_SALT_KEY",
+  PHONEPE_SALT_INDEX: "1",
+
+  /* Shiprocket API Config (Enter your dedicated Shiprocket API User Email & Password) */
+  SHIPROCKET_ENABLED: true,
+  SHIPROCKET_EMAIL: "support@selaibazar.com",
+  SHIPROCKET_PASSWORD: "n5N*A8CU&qJuiDV#!s3B3K63e#P5j%YZ",
+  SHIPROCKET_PICKUP_LOCATION: "Primary",
+  SHIPROCKET_CHANNEL_ID: "",
+
+  /* Firebase Cloud Messaging (FCM v1) Config */
+  FIREBASE_PROJECT_ID: "selaibazar-1232f",
+  FIREBASE_CLIENT_EMAIL: "firebase-adminsdk-fbsvc@selaibazar-1232f.iam.gserviceaccount.com",
+  FIREBASE_PRIVATE_KEY: "",
+
+  /* Google Drive Folder for Review & Return Photos */
+  REVIEW_DRIVE_FOLDER: "SelaiBazar Verification Photos",
+
+  /* SelaiBazar Coins Rewards */
+  SIGNUP_BONUS_COINS: 10,
+  REFERRAL_BONUS_COINS: 100,
+  PER_HUNDRED_DELIVERED_COINS: 1
+};
+
+var SHEETS = {
+  ORDERS: "Orders",
+  USERS: "Users",
+  OTP: "OTPLogs",
+  REVIEWS: "Reviews",
+  RETURNS: "ReturnRequests",
+  COUPONS: "Coupons",
+  REFERRALS: "Referrals",
+  PUSH_SUBSCRIBERS: "PushSubscribers",
+  NOTIFICATIONS: "Notifications",
+  CHATS: "SupportChats",
+  VIDEO_STATS: "VideoStats",
+  PRODUCT_VIEWS: "ProductViews",
+  BRAND_META: "BrandMeta",
+  SETTINGS: "StoreSettings",
+  DELIVERY_OTPS: "DeliveryOTPLogs"
+};
+
+var ORDERS_HEADERS = [
+  "Order ID", "Date", "Customer Name", "Phone", "Shipping Address",
+  "Order Items", "Total Amount", "Payment Method", "Transaction ID",
+  "Status", "Cancel Reason", "Items JSON", "Email",
+  "Coupon/Coins Info", "GST Included", "Estimated Delivery", "Status History",
+  "Delivery OTP"
+];
+
+var CHAT_HEADERS = ["Timestamp", "Order ID", "User", "Sender", "Message", "Chat ID"];
+var RETURN_HEADERS = [
+  "Request ID", "Date", "Order ID", "Product ID", "Product Title",
+  "Request Type", "Policy Days", "Replacement Variant", "Reason",
+  "Email", "Phone", "Status", "Refund UPI", "Photos JSON",
+  "Payment Method", "Refund Ref ID"
+];
+var REVIEW_HEADERS = [
+  "Date", "Product ID", "Customer Name", "Email", "Rating",
+  "Comment", "Photos JSON", "Order ID", "Likes", "Review ID", "Dislikes"
+];
+
+function setupMainBackendSheets() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSheetHeaders(ss, SHEETS.ORDERS, ORDERS_HEADERS);
+  ensureSheetHeaders(ss, SHEETS.DELIVERY_OTPS, [
+    "Timestamp", "Order ID", "Customer Name", "Phone", "Email", "Delivery OTP", "Status"
+  ]);
+  ensureSheetHeaders(ss, SHEETS.USERS, [
+    "Email", "Name", "Phone", "Joined Date", "Auth Provider",
+    "Wishlist", "Coins", "Total Spent", "Milestone Claimed",
+    "Promo Enabled", "Referral Code", "Referred By", "Device ID", "Saved Address", "Session Token"
+  ]);
+  ensureSheetHeaders(ss, SHEETS.OTP, ["Phone", "OTP", "Message", "Status", "Timestamp", "Attempts"]);
+  ensureSheetHeaders(ss, SHEETS.REVIEWS, REVIEW_HEADERS);
+  ensureSheetHeaders(ss, SHEETS.COUPONS, ["Coupon Code", "Type", "Value", "Min Order", "Max Discount", "Status", "Assigned To", "Used By", "Used Date"]);
+  ensureSheetHeaders(ss, SHEETS.REFERRALS, ["Timestamp", "Referrer Email", "Referrer Phone", "Referral Code", "New User Identifier", "Device ID", "Coins Awarded"]);
+  ensureSheetHeaders(ss, SHEETS.PUSH_SUBSCRIBERS, [
+    "Subscriber ID", "Updated Date", "Customer Name", "Email", "Phone",
+    "Device ID", "Platform", "FCM Push Token", "Permission Status",
+    "Top Search Category", "Recent Search Keywords", "Last Auto-Push Date",
+    "Preferred Active Hour", "Wishlist Product IDs", "Sent Wishlist IDs", "Last Wishlist Push Date"
+  ]);
+  ensureSheetHeaders(ss, SHEETS.NOTIFICATIONS, ["Notification ID", "Title", "Message", "Link", "Badge", "Status", "Date", "Image URL", "Coupon Code"]);
+  ensureSheetHeaders(ss, SHEETS.CHATS, CHAT_HEADERS);
+  ensureSheetHeaders(ss, SHEETS.RETURNS, RETURN_HEADERS);
+  ensureSheetHeaders(ss, SHEETS.VIDEO_STATS, ["Product ID", "Views Count", "Likes Count", "Last Updated"]);
+  ensureSheetHeaders(ss, SHEETS.PRODUCT_VIEWS, ["Product ID", "Title", "Category", "Views Count", "Last Viewed"]);
+  ensureSheetHeaders(ss, SHEETS.BRAND_META, ["Brand Name", "Logo URL", "Short Description"]);
+  ensureSheetHeaders(ss, SHEETS.SETTINGS, ["Setting Key", "Setting Value"]);
+  return "SelaiBazar Orders, Prepaid Delivery OTP Logs, Auth, Security, Auto-Notifications, ReturnRequests, PushSubscribers & Reviews sheets ready!";
+}
+
+function generatePrepaidDeliveryOtp() {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+function logDeliveryOtpBackup(ss, orderId, custName, phone, email, otpCode, statusStr) {
+  if (!otpCode) return;
+  try {
+    var sh = ensureSheetHeaders(ss, SHEETS.DELIVERY_OTPS, [
+      "Timestamp", "Order ID", "Customer Name", "Phone", "Email", "Delivery OTP", "Status"
+    ]);
+    var rows = sh.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][1] || "").trim() === String(orderId).trim()) {
+        sh.getRange(i + 1, 1).setValue(nowIST());
+        sh.getRange(i + 1, 6).setValue(String(otpCode));
+        sh.getRange(i + 1, 7).setValue(String(statusStr || "Active"));
+        return;
+      }
+    }
+    sh.appendRow([
+      nowIST(),
+      String(orderId || ""),
+      String(custName || "Customer"),
+      cleanPhone(phone || ""),
+      String(email || ""),
+      String(otpCode),
+      String(statusStr || "Active")
+    ]);
+  } catch (e) {}
+}
+
+function ensureSheetHeaders(ss, name, headers) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    SpreadsheetApp.flush();
+  }
+  try {
+    if (sh.getLastRow() === 0) {
+      sh.appendRow(headers);
+      sh.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+    } else {
+      var lastCol = Math.max(sh.getLastColumn(), headers.length, 1);
+      var existing = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+      for (var i = 0; i < headers.length; i++) {
+        if (!existing[i]) {
+          sh.getRange(1, i + 1).setValue(headers[i]).setFontWeight("bold");
+        }
+      }
+    }
+  } catch (e) {
+    sh = ss.getSheetByName(name) || ss.insertSheet(name + "_" + Date.now().toString().slice(-4));
+    sh.appendRow(headers);
+    sh.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+  }
+  return sh;
+}
+
+function jsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function cleanPhone(p) {
+  var d = String(p || "").replace(/\D/g, "");
+  if (d.length > 10 && d.indexOf("91") === 0) d = d.slice(2);
+  return d.slice(-10);
+}
+
+function isRealEmail(em) {
+  var s = String(em || "").trim().toLowerCase();
+  return !!(s && s.indexOf("@") !== -1 && s.indexOf("@selaibazar.user") === -1 && s.indexOf("@zoyvix.user") === -1);
+}
+
+function nowIST() {
+  return Utilities.formatDate(new Date(), "Asia/Kolkata", "dd MMM yyyy, hh:mm a");
+}
+
+function safeParseJSON(str, fb) {
+  try { return !str ? fb : (typeof str === "object" ? str : JSON.parse(str)); } catch (e) { return fb; }
+}
+
+function isAdminAuthorized(d) {
+  if (!d) return false;
+  var secret = String(d.adminSecret || d.secret || d.adminKey || d.adminPin || "").trim();
+  if (secret && secret === CONFIG.ADMIN_SECRET) return true;
+  var tok = String(d.adminToken || "").trim();
+  if (tok && CacheService.getScriptCache().get(tok) === "1") return true;
+  return false;
+}
+
+function handleMainAdminLogin(data) {
+  var cache = CacheService.getScriptCache();
+  var failKey = "SB_DESK_FAIL_CNT";
+  var fails = Number(cache.get(failKey) || 0);
+  if (fails >= 5) {
+    return { success: false, error: "Too many wrong PIN attempts. Locked for 15 minutes." };
+  }
+
+  var pin = String((data && (data.adminPin || data.pin)) || "").trim();
+  var secret = String((data && data.adminSecret) || "").trim();
+  if ((pin && pin === CONFIG.ADMIN_PIN) || (secret && secret === CONFIG.ADMIN_SECRET)) {
+    cache.remove(failKey);
+    var tok = "SB_DESK_" + Utilities.getUuid().replace(/-/g, "");
+    cache.put(tok, "1", CONFIG.ADMIN_TOKEN_TTL_SEC);
+    return { success: true, adminToken: tok };
+  }
+  cache.put(failKey, String(fails + 1), 900);
+  return { success: false, error: "Invalid Security PIN." };
+}
+
+function resolveDriveUrl(raw) {
+  var u = String(raw || "").trim();
+  if (!u) return "";
+  var m1 = u.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  var m2 = u.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
+  var m3 = u.match(/drive\.google\.com\/uc\?[^#]*id=([a-zA-Z0-9_-]+)/i);
+  var fid = (m1 && m1[1]) || (m2 && m2[1]) || (m3 && m3[1]) || "";
+  return fid ? ("https://lh3.googleusercontent.com/d/" + fid) : u;
+}
+
+function isEmailUsedByAnotherAccount(ss, targetEmail, currentAccountEmail, currentPhone) {
+  var tEm = String(targetEmail || "").trim().toLowerCase();
+  if (!isRealEmail(tEm)) return false;
+  var curEm = String(currentAccountEmail || "").trim().toLowerCase();
+  var curPh = cleanPhone(currentPhone || "");
+  var uSh = ensureSheetHeaders(ss, SHEETS.USERS, [
+    "Email", "Name", "Phone", "Joined Date", "Auth Provider",
+    "Wishlist", "Coins", "Total Spent", "Milestone Claimed",
+    "Promo Enabled", "Referral Code", "Referred By", "Device ID", "Saved Address", "Session Token"
+  ]);
+  if (uSh.getLastRow() < 2) return false;
+  var rows = uSh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var rEm = String(rows[i][0] || "").trim().toLowerCase();
+    var rPh = cleanPhone(rows[i][2] || "");
+    if (rEm === tEm) {
+      var isSameUser = (curEm && rEm === curEm) || (curPh.length === 10 && rPh === curPh);
+      if (!isSameUser) return true;
+    }
+  }
+  return false;
+}
+
+function syncStockWithProductsSheet(itemsArr, sign) {
+  var apiUrl = String(CONFIG.PRODUCTS_API_URL || "").trim();
+  if (!apiUrl || apiUrl.indexOf("http") !== 0 || !Array.isArray(itemsArr) || !itemsArr.length) return false;
+  try {
+    UrlFetchApp.fetch(apiUrl, {
+      method: "post",
+      contentType: "text/plain;charset=utf-8",
+      payload: JSON.stringify({
+        action: sign < 0 ? "deduct_product_stock" : "restore_product_stock",
+        adminSecret: CONFIG.ADMIN_SECRET,
+        items: itemsArr
+      }),
+      muteHttpExceptions: true
+    });
+    return true;
+  } catch (e) { return false; }
+}
+
+function fetchCatalogMap() {
+  var map = {}, apiUrl = String(CONFIG.PRODUCTS_API_URL || "").trim();
+  if (!apiUrl || apiUrl.indexOf("http") !== 0) return map;
+  try {
+    var sep = apiUrl.indexOf("?") === -1 ? "?" : "&";
+    var resp = UrlFetchApp.fetch(apiUrl + sep + "action=get_products&nocache=1&_t=" + Date.now(), { muteHttpExceptions: true });
+    if (resp.getResponseCode() === 200) {
+      var list = (JSON.parse(resp.getContentText() || "{}").products) || [];
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (p && p.id) {
+          map[String(p.id).trim().toLowerCase()] = {
+            id: String(p.id).trim(),
+            title: p.title || "Product",
+            price: Number(p.price || 0),
+            stock: Number(p.stock || 0),
+            minQty: Math.max(1, Number(p.minQty || 1)),
+            gst: Number(p.gst || 5),
+            shipWb: (p.shipWb !== null && p.shipWb !== undefined && p.shipWb !== "") ? Number(p.shipWb) : null,
+            shipOut: (p.shipOut !== null && p.shipOut !== undefined && p.shipOut !== "") ? Number(p.shipOut) : null,
+            colors: Array.isArray(p.colors) ? p.colors : [],
+            sizePrices: (p.sizePrices && typeof p.sizePrices === "object") ? p.sizePrices : {},
+            weight: Number(p.weight || 200),
+            length: Number(p.length || 15),
+            width: Number(p.width || 12),
+            height: Number(p.height || 6),
+            codAllowed: p.codAllowed !== false,
+            deliveryZone: String(p.deliveryZone || "all").trim().toLowerCase(),
+            allowedPincodes: Array.isArray(p.allowedPincodes) ? p.allowedPincodes.map(String) : [],
+            image: (Array.isArray(p.images) && p.images[0]) ? p.images[0] : ""
+          };
+        }
+      }
+    }
+  } catch (e) {}
+  return map;
+}
+
+function isProductAllowedForPincodeServer(catItem, pin) {
+  var cleanPin = String(pin || "").replace(/\D/g, "");
+  if (cleanPin.length !== 6 || !catItem) return { ok: true };
+  var zone = String(catItem.deliveryZone || "all").trim().toLowerCase();
+  var inWb = ["70", "71", "72", "73", "74"].indexOf(cleanPin.slice(0, 2)) !== -1;
+  if ((zone === "wb" || zone === "west_bengal") && !inWb) {
+    return { ok: false, error: "Sorry, delivery is not available for PIN " + cleanPin + " on " + catItem.title + " (West Bengal PINs only)." };
+  }
+  if (zone === "custom") {
+    var allowed = Array.isArray(catItem.allowedPincodes)
+      ? catItem.allowedPincodes.map(function(x) { return String(x || "").replace(/\D/g, ""); }).filter(function(x) { return x.length === 6; })
+      : [];
+    if (allowed.length > 0 && allowed.indexOf(cleanPin) === -1) {
+      return { ok: false, error: "Sorry, delivery is not available for PIN " + cleanPin + " on " + catItem.title + "." };
+    }
+  }
+  return { ok: true };
+}
+
+/* ============================================================================
+ * AUTOMATIC CUSTOMER EMAIL + PUSH NOTIFICATION ENGINE (LIFECYCLE ALERTS)
+ * ============================================================================ */
+function sendPushToCustomerAccount(ss, email, phone, title, body, linkUrl, imageUrl) {
+  try {
+    var subSheet = ss.getSheetByName(SHEETS.PUSH_SUBSCRIBERS);
+    if (!subSheet || subSheet.getLastRow() < 2) return 0;
+    var em = String(email || "").trim().toLowerCase();
+    var ph = cleanPhone(phone || "");
+    var rows = subSheet.getDataRange().getValues();
+    var sent = 0;
+    for (var i = 1; i < rows.length; i++) {
+      var rEm = String(rows[i][3] || "").trim().toLowerCase();
+      var rPh = cleanPhone(rows[i][4] || "");
+      var fcmTok = String(rows[i][7] || "").trim();
+      var perm = String(rows[i][8] || "").toLowerCase();
+      var match = (isRealEmail(em) && rEm === em) || (ph.length === 10 && rPh === ph);
+      if (match && fcmTok && perm === "allowed") {
+        if (sendFcmWebPushToToken(fcmTok, title, body, linkUrl, imageUrl || "")) {
+          sent++;
+          subSheet.getRange(i + 1, 12).setValue(nowIST());
+        }
+      }
+    }
+    return sent;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function dispatchOrderLifecycleNotification(ss, orderInfo, stageStatus, extraNote) {
+  try {
+    var orderId = String(orderInfo.orderId || "").trim();
+    var custName = String(orderInfo.customerName || "Customer").trim();
+    var phone = cleanPhone(orderInfo.phone || "");
+    var email = String(orderInfo.email || "").trim().toLowerCase();
+    if (!isRealEmail(email) && phone.length === 10) {
+      var uRec = findUnifiedUserRow(ss, "", phone);
+      if (uRec && isRealEmail(uRec.email)) email = uRec.email;
+    }
+
+    var itemsText = String(orderInfo.items || "Ordered Items").trim();
+    var totalAmt = Number(orderInfo.total || 0);
+    var payMethod = String(orderInfo.payment || "COD").trim();
+    var shipAddr = String(orderInfo.shippingAddress || "").trim();
+    var estDel = String(orderInfo.estimatedDelivery || "").trim();
+    var txnRef = String(orderInfo.transactionId || "").trim();
+    var deliveryOtp = String(orderInfo.deliveryOtp || "").trim();
+    var stLow = String(stageStatus || "Processing").trim().toLowerCase();
+    var trackUrl = CONFIG.STORE_DOMAIN + "/#account-orders";
+    var showOtpInEmail = !!(deliveryOtp && stLow !== "delivered" && stLow.indexOf("cancel") === -1);
+
+    var subject = "";
+    var headline = "";
+    var subMessage = "";
+    var badgeColor = "#2563eb";
+    var pushTitle = "";
+    var pushBody = "";
+
+    if (stLow === "processing") {
+      subject = "Order Placed #" + orderId + " - " + CONFIG.STORE_NAME;
+      headline = "Thank you for your order, " + custName + "!";
+      subMessage = "We have received your order <b>#" + orderId + "</b> (" + payMethod + ") for <b>₹" + totalAmt + "</b>. Our team is preparing your package." + (estDel ? " Estimated delivery: <b>" + estDel + "</b>." : "");
+      badgeColor = "#2563eb";
+      pushTitle = "Order Placed #" + orderId + " ✓";
+      pushBody = "Your order for ₹" + totalAmt + " has been placed!" + (showOtpInEmail ? " Delivery OTP: " + deliveryOtp : (estDel ? " Delivery by " + estDel : ""));
+    } else if (stLow === "confirmed") {
+      subject = "Order Confirmed #" + orderId + (showOtpInEmail ? " (Delivery OTP: " + deliveryOtp + ")" : "") + " - " + CONFIG.STORE_NAME;
+      headline = "Your order #" + orderId + " is Confirmed!";
+      subMessage = "Good news, " + custName + "! Your order <b>#" + orderId + "</b> has been confirmed and packed for dispatch." + (txnRef.indexOf("SR:") === 0 ? " Shipment Ref: <b>" + txnRef + "</b>." : "");
+      badgeColor = "#0284c7";
+      pushTitle = "Order Confirmed #" + orderId;
+      pushBody = "Your SelaiBazar order #" + orderId + " is confirmed!" + (showOtpInEmail ? " Prepaid Delivery OTP: " + deliveryOtp : "");
+    } else if (stLow === "shipped") {
+      subject = "Order Shipped #" + orderId + (showOtpInEmail ? " (Delivery OTP: " + deliveryOtp + ")" : "") + " - " + CONFIG.STORE_NAME;
+      headline = "Your order #" + orderId + " has been Shipped!";
+      subMessage = "Your package for order <b>#" + orderId + "</b> is on the way!" + (txnRef.indexOf("SR:") === 0 ? " Tracking Ref: <b>" + txnRef + "</b>." : "") + (estDel ? " Expected delivery: <b>" + estDel + "</b>." : "");
+      badgeColor = "#7c3aed";
+      pushTitle = "Order Shipped #" + orderId + " 🚚";
+      pushBody = "Your order #" + orderId + " is on the way!" + (showOtpInEmail ? " Delivery OTP: " + deliveryOtp : (estDel ? " Expected by " + estDel : ""));
+    } else if (stLow === "out for delivery") {
+      subject = "Out for Delivery Today: Order #" + orderId + (showOtpInEmail ? " | OTP: " + deliveryOtp : "") + " - " + CONFIG.STORE_NAME;
+      headline = "Out for Delivery! Order #" + orderId;
+      subMessage = "Hi " + custName + ", your SelaiBazar parcel <b>#" + orderId + "</b> is out for delivery today! Please keep your phone available" + (payMethod.toUpperCase().indexOf("COD") !== -1 ? " and keep <b>₹" + totalAmt + "</b> ready for Cash on Delivery." : ".");
+      badgeColor = "#ea580c";
+      pushTitle = "Out for Delivery Today! 📦";
+      pushBody = "Your SelaiBazar order #" + orderId + " is out for delivery." + (showOtpInEmail ? " Share Delivery OTP: " + deliveryOtp : " Please stay reachable!");
+    } else if (stLow === "delivered") {
+      var earnedCoins = Math.floor(Math.max(0, totalAmt) / 100) * CONFIG.PER_HUNDRED_DELIVERED_COINS;
+      subject = "Delivered: Order #" + orderId + " - " + CONFIG.STORE_NAME;
+      headline = "Order #" + orderId + " Delivered Successfully!";
+      subMessage = "Hi " + custName + ", your order <b>#" + orderId + "</b> has been delivered. Thank you for shopping with SelaiBazar!" + (earnedCoins > 0 ? " You earned <b>" + earnedCoins + " SelaiBazar Coin(s)</b> in your wallet!" : "");
+      badgeColor = "#059669";
+      pushTitle = "Order Delivered #" + orderId + " 🎉";
+      pushBody = "Your SelaiBazar order #" + orderId + " has been delivered! Rate your product in My Orders.";
+    } else if (stLow.indexOf("cancel") !== -1) {
+      subject = "Order Cancelled #" + orderId + " - " + CONFIG.STORE_NAME;
+      headline = "Order #" + orderId + " Cancelled";
+      subMessage = "Hi " + custName + ", your order <b>#" + orderId + "</b> has been cancelled." + (extraNote ? " Reason: <i>" + extraNote + "</i>." : "") + " Any SelaiBazar Coins redeemed on this order have been refunded to your wallet.";
+      badgeColor = "#dc2626";
+      pushTitle = "Order Cancelled #" + orderId;
+      pushBody = "Your SelaiBazar order #" + orderId + " has been cancelled." + (extraNote ? " (" + extraNote + ")" : "");
+    } else {
+      subject = "Order Update (" + stageStatus + ") #" + orderId + " - " + CONFIG.STORE_NAME;
+      headline = "Order #" + orderId + " is now " + stageStatus;
+      subMessage = "Hi " + custName + ", the status of your order <b>#" + orderId + "</b> has been updated to <b>" + stageStatus + "</b>.";
+      pushTitle = "Order #" + orderId + ": " + stageStatus;
+      pushBody = "Your SelaiBazar order #" + orderId + " status is now " + stageStatus + ".";
+    }
+
+    sendPushToCustomerAccount(ss, email, phone, pushTitle, pushBody, trackUrl, "");
+
+    if (isRealEmail(email)) {
+      var otpHtmlSection = showOtpInEmail
+        ? "<div style='background:#eef2ff;border:2px dashed #4f46e5;border-radius:12px;padding:14px;margin-bottom:16px;text-align:center;'>" +
+            "<p style='margin:0 0 4px;font-size:11px;font-weight:800;color:#312e81;text-transform:uppercase;letter-spacing:0.6px;'>Prepaid Delivery Security OTP</p>" +
+            "<p style='margin:4px 0;font-size:26px;font-weight:900;letter-spacing:6px;color:#0f172a;font-family:monospace;'>" + deliveryOtp + "</p>" +
+            "<p style='margin:4px 0 0;font-size:11px;color:#4338ca;'>Share this 4-digit OTP <b>ONLY</b> with the delivery partner when receiving your parcel at your doorstep.</p>" +
+          "</div>"
+        : "";
+
+      var htmlBody =
+        "<div style='font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#ffffff;'>" +
+          "<div style='background:#0f172a;color:#ffffff;padding:18px 22px;'>" +
+            "<h2 style='margin:0;font-size:18px;letter-spacing:-0.3px;'>SelaiBazar<span style='color:#ff5500;'>.com</span></h2>" +
+            "<p style='margin:4px 0 0;font-size:11px;color:#94a3b8;'>Order &amp; Delivery Notification</p>" +
+          "</div>" +
+          "<div style='padding:22px;color:#1e293b;font-size:13px;line-height:1.6;'>" +
+            "<span style='display:inline-block;background:" + badgeColor + ";color:#ffffff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;text-transform:uppercase;'>" + stageStatus + "</span>" +
+            "<h3 style='margin:12px 0 8px;font-size:17px;color:#0f172a;'>" + headline + "</h3>" +
+            "<p style='margin:0 0 14px;'>" + subMessage + "</p>" +
+            otpHtmlSection +
+            "<div style='background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:16px;font-size:12px;'>" +
+              "<p style='margin:0 0 6px;'><strong>Order ID:</strong> #" + orderId + "</p>" +
+              "<p style='margin:0 0 6px;'><strong>Items:</strong> " + itemsText + "</p>" +
+              "<p style='margin:0 0 6px;'><strong>Total Amount:</strong> ₹" + totalAmt + " (" + payMethod + ")</p>" +
+              (shipAddr ? "<p style='margin:0;'><strong>Delivery Address:</strong> " + shipAddr + "</p>" : "") +
+            "</div>" +
+            "<a href='" + trackUrl + "' style='display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:12px;padding:11px 20px;border-radius:10px;'>Track Order on SelaiBazar</a>" +
+          "</div>" +
+          "<div style='background:#f1f5f9;padding:12px 22px;font-size:11px;color:#64748b;text-align:center;'>" +
+            "Need help? Contact SelaiBazar Support at support@selaibazar.com" +
+          "</div>" +
+        "</div>";
+
+      MailApp.sendEmail({
+        to: email,
+        name: CONFIG.STORE_NAME,
+        subject: subject,
+        htmlBody: htmlBody
+      });
+    }
+  } catch (e) {}
+}
+
+function dispatchReturnLifecycleNotification(ss, retRow, nextStatus, refundRefId, replacementOrderId) {
+  try {
+    var reqId = String(retRow[0] || "").trim();
+    var orderId = String(retRow[2] || "").trim();
+    var prodTitle = String(retRow[4] || "Product").trim();
+    var reqType = String(retRow[5] || "Return").trim();
+    var email = String(retRow[9] || "").trim().toLowerCase();
+    var phone = cleanPhone(retRow[10] || "");
+    if (!isRealEmail(email) && phone.length === 10) {
+      var uRec = findUnifiedUserRow(ss, "", phone);
+      if (uRec && isRealEmail(uRec.email)) email = uRec.email;
+    }
+
+    var trackUrl = CONFIG.STORE_DOMAIN + "/#account-orders";
+    var subject = reqType + " Request #" + reqId + " (" + nextStatus + ") - " + CONFIG.STORE_NAME;
+    var msgLine = "Your <b>" + reqType + "</b> request <b>#" + reqId + "</b> for <b>" + prodTitle + "</b> (Order #" + orderId + ") is now <b>" + nextStatus + "</b>.";
+    if (replacementOrderId) {
+      msgLine += " A free replacement order <b>#" + replacementOrderId + "</b> has been created and is being processed!";
+    }
+    if (refundRefId) {
+      msgLine += " Refund Reference / UTR ID: <b>" + refundRefId + "</b>.";
+    }
+
+    sendPushToCustomerAccount(
+      ss,
+      email,
+      phone,
+      reqType + " #" + reqId + ": " + nextStatus,
+      "Your " + reqType.toLowerCase() + " request for " + prodTitle + " is now " + nextStatus + "." + (refundRefId ? " Ref: " + refundRefId : ""),
+      trackUrl,
+      ""
+    );
+
+    if (isRealEmail(email)) {
+      MailApp.sendEmail({
+        to: email,
+        name: CONFIG.STORE_NAME,
+        subject: subject,
+        htmlBody:
+          "<div style='font-family:Inter,Arial,sans-serif;max-width:540px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;'>" +
+            "<div style='background:#0f172a;color:#fff;padding:16px 20px;'><h2 style='margin:0;font-size:17px;'>SelaiBazar<span style='color:#ff5500;'>.com</span></h2></div>" +
+            "<div style='padding:20px;font-size:13px;color:#1e293b;line-height:1.6;'>" +
+              "<h3 style='margin:0 0 10px;'>" + reqType + " Update: " + nextStatus + "</h3>" +
+              "<p>" + msgLine + "</p>" +
+              "<a href='" + trackUrl + "' style='display:inline-block;margin-top:10px;background:#2563eb;color:#fff;text-decoration:none;font-weight:700;font-size:12px;padding:10px 18px;border-radius:10px;'>View in My Orders</a>" +
+            "</div>" +
+          "</div>"
+      });
+    }
+  } catch (e) {}
+}
+
+/* ============================================================================
+ * SERVER-SIDE TAMPER-PROOF ORDER VALIDATOR (PRICE, STOCK, MOQ, COUPON, COINS)
+ * ============================================================================ */
+function verifyAndPriceOrderServerSide(ss, data, itemsList, isCodOrder) {
+  var catalog = fetchCatalogMap();
+  var hasCatalog = Object.keys(catalog).length > 0;
+  var verifiedItems = [];
+  var verifiedSubtotal = 0;
+  var verifiedGstTotal = 0;
+
+  var rawAddr = String(data.shippingAddress || "").trim();
+  var pinMatch = rawAddr.match(/\b(\d{6})\b/);
+  var pin = pinMatch ? pinMatch[1] : "";
+  var inWb = pin.length === 6 && ["70", "71", "72", "73", "74"].indexOf(pin.slice(0, 2)) !== -1;
+  var hasCustomShip = false;
+  var maxCustomShip = 0;
+
+  for (var i = 0; i < itemsList.length; i++) {
+    var it = itemsList[i] || {};
+    var pid = String(it.id || "").trim();
+    var qty = Math.max(1, parseInt(it.qty || 1, 10) || 1);
+    var colName = String(it.color || "").trim();
+    var szVal = String(it.size || "").trim();
+    var catItem = catalog[pid.toLowerCase()];
+
+    if (hasCatalog && catItem) {
+      var zoneCheck = isProductAllowedForPincodeServer(catItem, pin);
+      if (!zoneCheck.ok) {
+        return { ok: false, error: zoneCheck.error };
+      }
+      if (isCodOrder && catItem.codAllowed === false) {
+        return { ok: false, error: catItem.title + " is available for Online Payment only (No COD)." };
+      }
+      if (qty < catItem.minQty) {
+        return { ok: false, error: "Minimum order quantity for " + catItem.title + " is " + catItem.minQty + " pcs." };
+      }
+
+      var availStock = Math.max(0, Number(catItem.stock || 0));
+      if (colName && Array.isArray(catItem.colors)) {
+        for (var c = 0; c < catItem.colors.length; c++) {
+          var cObj = catItem.colors[c];
+          if (cObj && String(cObj.name || "").trim().toLowerCase() === colName.toLowerCase()) {
+            if (szVal && cObj.sizeStocks && cObj.sizeStocks[szVal] !== undefined && cObj.sizeStocks[szVal] !== "") {
+              availStock = Math.min(availStock, Math.max(0, Number(cObj.sizeStocks[szVal])));
+            } else if (cObj.stock !== null && cObj.stock !== undefined && cObj.stock !== "") {
+              availStock = Math.min(availStock, Math.max(0, Number(cObj.stock)));
+            }
+            break;
+          }
+        }
+      }
+      if (availStock <= 0 || qty > availStock) {
+        return { ok: false, error: "Insufficient stock for " + catItem.title + " (Available: " + availStock + ")." };
+      }
+
+      var unitPrice = Number(catItem.price || 0);
+      if (szVal && catItem.sizePrices && Number(catItem.sizePrices[szVal]) > 0) {
+        unitPrice = Number(catItem.sizePrices[szVal]);
+      }
+      if (unitPrice <= 0) unitPrice = Math.max(1, Number(it.price || 1));
+
+      var lineAmt = unitPrice * qty;
+      verifiedSubtotal += lineAmt;
+      var gstRate = Number(catItem.gst || 5);
+      verifiedGstTotal += Math.round(lineAmt - (lineAmt / (1 + gstRate / 100)));
+
+      if (catItem.shipWb !== null || catItem.shipOut !== null) {
+        hasCustomShip = true;
+        var itemShip = pin.length === 6
+          ? (inWb ? (catItem.shipWb !== null ? catItem.shipWb : 0) : (catItem.shipOut !== null ? catItem.shipOut : (catItem.shipWb !== null ? catItem.shipWb : 49)))
+          : (catItem.shipWb !== null ? catItem.shipWb : (catItem.shipOut !== null ? catItem.shipOut : 49));
+        if (itemShip > maxCustomShip) maxCustomShip = itemShip;
+      }
+
+      verifiedItems.push({
+        cartKey: it.cartKey || (pid + "::" + colName + "::" + szVal),
+        id: catItem.id,
+        title: catItem.title,
+        price: unitPrice,
+        qty: qty,
+        color: colName,
+        size: szVal,
+        variant: it.variant || [colName, szVal].filter(Boolean).join(" / "),
+        image: it.image || catItem.image || ""
+      });
+    } else {
+      var fallbackPrice = Math.max(1, Number(it.price || 1));
+      verifiedSubtotal += (fallbackPrice * qty);
+      verifiedItems.push(it);
+    }
+  }
+
+  var verifiedShipping = hasCustomShip
+    ? maxCustomShip
+    : ((verifiedSubtotal >= 499 || pin === CONFIG.PICKUP_PINCODE) ? 0 : 49);
+
+  var verifiedCouponDisc = 0;
+  var couponCode = String(data.couponCode || "").trim().toUpperCase();
+  if (couponCode) {
+    var cRes = validatePromoCoupon({ code: couponCode, subtotal: verifiedSubtotal });
+    if (cRes && cRes.success) {
+      verifiedCouponDisc = Math.min(Number(cRes.discount || 0), verifiedSubtotal);
+    }
+  }
+
+  var verifiedCoinsUsed = 0;
+  var requestedCoins = Math.max(0, parseInt(data.coinsUsed || 0, 10) || 0);
+  var phone = cleanPhone(data.phone || "");
+  var email = String(data.email || "").trim().toLowerCase();
+  var userRec = findUnifiedUserRow(ss, email, phone);
+  if (userRec && requestedCoins > 0 && verifiedSubtotal >= 200) {
+    var spend = Number(userRec.totalSpent || 0);
+    var pct = spend >= 7000 ? 7 : (spend >= 3500 ? 6 : (spend >= 1500 ? 5 : 2.5));
+    var maxCap = spend >= 7000 ? 35 : (spend >= 3500 ? 25 : (spend >= 1500 ? 15 : 10));
+    var tierAllowed = Math.min(maxCap, Math.floor((verifiedSubtotal * pct) / 100));
+    verifiedCoinsUsed = Math.min(requestedCoins, Math.max(0, Number(userRec.coins || 0)), tierAllowed);
+  }
+
+  var verifiedGrandTotal = Math.max(1, verifiedSubtotal + verifiedShipping - verifiedCouponDisc - verifiedCoinsUsed);
+
+  return {
+    ok: true,
+    items: verifiedItems,
+    subtotal: verifiedSubtotal,
+    shippingFee: verifiedShipping,
+    couponCode: verifiedCouponDisc > 0 ? couponCode : "",
+    couponDiscount: verifiedCouponDisc,
+    coinsUsed: verifiedCoinsUsed,
+    gstAmount: verifiedGstTotal,
+    grandTotal: verifiedGrandTotal,
+    userRec: userRec
+  };
+}
+
+/* ============================================================================
+ * FAST2SMS DUAL-ROUTE OTP & DIRECT EMAIL LOGIN OTP
+ * ============================================================================ */
+function sendFast2SmsMessage(phone10, messageText, otpCode) {
+  var ph = cleanPhone(phone10 || "");
+  if (ph.length !== 10 || !messageText) return { ok: false, error: "Invalid 10-digit phone number." };
+  var apiKey = String(CONFIG.FAST2SMS_API_KEY || "").trim();
+  if (!apiKey || apiKey.indexOf("YOUR_FAST2SMS") === 0) {
+    return { ok: false, error: "Fast2SMS API key not configured in Code.gs (Line 23)." };
+  }
+  var lastErr = "Fast2SMS gateway rejected request.";
+  try {
+    /* Primary Route: Quick SMS ('q') - Works immediately without DLT Template ID */
+    var resp = UrlFetchApp.fetch("https://www.fast2sms.com/dev/bulkV2", {
+      method: "post",
+      contentType: "application/json",
+      headers: { "authorization": apiKey, "cache-control": "no-cache" },
+      payload: JSON.stringify({
+        route: "q",
+        message: String(messageText),
+        language: "english",
+        flash: 0,
+        numbers: ph
+      }),
+      muteHttpExceptions: true
+    });
+    var json = JSON.parse(resp.getContentText() || "{}");
+    if (json && json.return === true) return { ok: true, route: "q" };
+    if (json && json.message) lastErr = Array.isArray(json.message) ? json.message.join(", ") : String(json.message);
+
+    /* Fallback Route: Dedicated OTP Route ('otp') */
+    if (otpCode) {
+      var otpResp = UrlFetchApp.fetch("https://www.fast2sms.com/dev/bulkV2", {
+        method: "post",
+        contentType: "application/json",
+        headers: { "authorization": apiKey, "cache-control": "no-cache" },
+        payload: JSON.stringify({
+          route: "otp",
+          variables_values: String(otpCode),
+          flash: 0,
+          numbers: ph
+        }),
+        muteHttpExceptions: true
+      });
+      var otpJson = JSON.parse(otpResp.getContentText() || "{}");
+      if (otpJson && otpJson.return === true) return { ok: true, route: "otp" };
+      if (otpJson && otpJson.message) lastErr = Array.isArray(otpJson.message) ? otpJson.message.join(", ") : String(otpJson.message);
+    }
+  } catch (e) {
+    lastErr = e.message;
+  }
+  return { ok: false, error: lastErr };
+}
+
+function sendWhatsAppOTP(data) {
+  var phone = cleanPhone(data.phone || "");
+  if (phone.length !== 10) return { success: false, error: "Enter valid 10-digit mobile number." };
+  var otpSheet = ensureSheetHeaders(SpreadsheetApp.getActiveSpreadsheet(), SHEETS.OTP, ["Phone", "OTP", "Message", "Status", "Timestamp", "Attempts"]);
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  var msgText = "Your SelaiBazar verification OTP is " + otp + ". Valid for 10 minutes.";
+  var smsRes = sendFast2SmsMessage(phone, msgText, otp);
+  if (smsRes && smsRes.ok) {
+    otpSheet.appendRow([phone, otp, msgText, "Sent", new Date().getTime(), 0]);
+    SpreadsheetApp.flush();
+    return { success: true, message: "OTP sent to +91 " + phone };
+  }
+  var errReason = (smsRes && smsRes.error) || "Check Fast2SMS API Key & Wallet Balance.";
+  otpSheet.appendRow([phone, otp, msgText, "Failed: " + errReason, new Date().getTime(), 0]);
+  SpreadsheetApp.flush();
+  return { success: false, error: "SMS OTP failed: " + errReason };
+}
+
+function testFast2SmsOtp() {
+  return sendWhatsAppOTP({ phone: "8617769881" });
+}
+
+function verifyWhatsAppOTP(data) {
+  var phone = cleanPhone(data.phone || ""), enteredOtp = String(data.otp || "").trim();
+  if (phone.length !== 10 || enteredOtp.length !== 6) return { success: false, error: "Enter valid phone and 6-digit OTP." };
+  var otpSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.OTP);
+  if (!otpSheet || otpSheet.getLastRow() < 2) return { success: false, error: "OTP session not found." };
+  var rows = otpSheet.getDataRange().getValues(), nowMs = new Date().getTime();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (cleanPhone(rows[i][0]) === phone && String(rows[i][3] || "") === "Sent") {
+      if ((nowMs - Number(rows[i][4] || 0)) > CONFIG.OTP_EXPIRY_MINUTES * 60 * 1000) return { success: false, error: "OTP expired." };
+      var attempts = Number(rows[i][5] || 0);
+      if (attempts >= 5) {
+        otpSheet.getRange(i + 1, 4).setValue("Locked");
+        return { success: false, error: "Too many wrong OTP attempts. Request a new OTP." };
+      }
+      if (String(rows[i][1]).trim() === enteredOtp) {
+        var proof = "OTP_" + Utilities.getUuid().replace(/-/g, "").slice(0, 16);
+        otpSheet.getRange(i + 1, 4).setValue("Verified|" + proof + "|" + nowMs);
+        return { success: true, otpAuthProof: proof };
+      }
+      otpSheet.getRange(i + 1, 6).setValue(attempts + 1);
+      return { success: false, error: "Incorrect OTP." };
+    }
+  }
+  return { success: false, error: "No active OTP found." };
+}
+
+function sendDirectEmailLoginOTP(data) {
+  var email = String(data.email || "").trim().toLowerCase();
+  if (!isRealEmail(email)) return { success: false, error: "Enter a valid email address." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var otpSheet = ensureSheetHeaders(ss, SHEETS.OTP, ["Phone", "OTP", "Message", "Status", "Timestamp", "Attempts"]);
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  try {
+    MailApp.sendEmail({
+      to: email,
+      name: CONFIG.STORE_NAME,
+      subject: CONFIG.STORE_NAME + " Login OTP: " + otp,
+      htmlBody: "<div style='font-family:Arial,sans-serif;padding:16px;'><h2>SelaiBazar Login Verification</h2><p>Your 6-digit login OTP is: <b style='font-size:20px;color:#ff5500;'>" + otp + "</b></p><p>Valid for 10 minutes.</p></div>"
+    });
+    otpSheet.appendRow([email, otp, "Direct Email Login OTP", "Sent", new Date().getTime(), 0]);
+    return { success: true, message: "Login OTP sent to email." };
+  } catch (e) {
+    return { success: false, error: "Email OTP failed: " + e.message };
+  }
+}
+
+function verifyDirectEmailLoginOTP(data) {
+  var email = String(data.email || "").trim().toLowerCase();
+  var enteredOtp = String(data.otp || "").trim();
+  if (!isRealEmail(email) || enteredOtp.length !== 6) return { success: false, error: "Enter valid email and 6-digit OTP." };
+  var otpSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.OTP);
+  if (!otpSheet || otpSheet.getLastRow() < 2) return { success: false, error: "OTP session not found." };
+  var rows = otpSheet.getDataRange().getValues(), nowMs = new Date().getTime();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][0] || "").trim().toLowerCase() === email && String(rows[i][3] || "") === "Sent") {
+      if ((nowMs - Number(rows[i][4] || 0)) > CONFIG.OTP_EXPIRY_MINUTES * 60 * 1000) return { success: false, error: "OTP expired." };
+      var attempts = Number(rows[i][5] || 0);
+      if (attempts >= 5) {
+        otpSheet.getRange(i + 1, 4).setValue("Locked");
+        return { success: false, error: "Too many wrong OTP attempts. Request a new OTP." };
+      }
+      if (String(rows[i][1]).trim() === enteredOtp) {
+        otpSheet.getRange(i + 1, 4).setValue("VerifiedLogin at " + nowIST());
+        return { success: true, email: email };
+      }
+      otpSheet.getRange(i + 1, 6).setValue(attempts + 1);
+      return { success: false, error: "Incorrect OTP." };
+    }
+  }
+  return { success: false, error: "No active OTP found for this email." };
+}
+
+function sendEmailVerificationOTP(data) {
+  var targetEmail = String(data.targetEmail || data.email || "").trim().toLowerCase();
+  if (!isRealEmail(targetEmail)) return { success: false, error: "Enter a valid email address." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (isEmailUsedByAnotherAccount(ss, targetEmail, data.accountEmail || "", data.phone || "")) {
+    return { success: false, error: "This email is already registered. Please use a different email ID." };
+  }
+  var otpSheet = ensureSheetHeaders(ss, SHEETS.OTP, ["Phone", "OTP", "Message", "Status", "Timestamp", "Attempts"]);
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  MailApp.sendEmail({ to: targetEmail, name: CONFIG.STORE_NAME, subject: CONFIG.STORE_NAME + " Email OTP: " + otp, htmlBody: "<p>Your SelaiBazar verification OTP is <b>" + otp + "</b>.</p>" });
+  otpSheet.appendRow([targetEmail, otp, "Email OTP", "Sent", new Date().getTime(), 0]);
+  return { success: true };
+}
+
+/* ============================================================================
+ * FCM WEB PUSH DISPATCHER
+ * ============================================================================ */
+function getFcmAccessToken() {
+  var clientEmail = String(CONFIG.FIREBASE_CLIENT_EMAIL || "").trim();
+  var privateKey = String(CONFIG.FIREBASE_PRIVATE_KEY || "").replace(/\\n/g, "\n").trim();
+  if (!clientEmail || !privateKey) return "";
+
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get("SB_FCM_OAUTH_V1");
+  if (cached) return cached;
+
+  try {
+    var nowSec = Math.floor(Date.now() / 1000);
+    var header = Utilities.base64EncodeWebSafe(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+    var claim = Utilities.base64EncodeWebSafe(JSON.stringify({
+      iss: clientEmail,
+      scope: "https://www.googleapis.com/auth/firebase.messaging",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: nowSec,
+      exp: nowSec + 3500
+    }));
+    var sigBytes = Utilities.computeRsaSha256Signature(header + "." + claim, privateKey);
+    var jwt = header + "." + claim + "." + Utilities.base64EncodeWebSafe(sigBytes);
+
+    var resp = UrlFetchApp.fetch("https://oauth2.googleapis.com/token", {
+      method: "post",
+      payload: { grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt },
+      muteHttpExceptions: true
+    });
+    var json = JSON.parse(resp.getContentText() || "{}");
+    if (json && json.access_token) {
+      cache.put("SB_FCM_OAUTH_V1", json.access_token, 3000);
+      return json.access_token;
+    }
+  } catch (e) {}
+  return "";
+}
+
+function sendFcmWebPushToToken(fcmToken, title, body, linkUrl, imageUrl) {
+  var tok = String(fcmToken || "").trim();
+  if (!tok) return false;
+  var accessTok = getFcmAccessToken();
+  if (!accessTok || !CONFIG.FIREBASE_PROJECT_ID) return false;
+
+  try {
+    var url = "https://fcm.googleapis.com/v1/projects/" + CONFIG.FIREBASE_PROJECT_ID + "/messages:send";
+    var messageObj = {
+      token: tok,
+      notification: {
+        title: String(title || "SelaiBazar Update"),
+        body: String(body || "")
+      },
+      webpush: {
+        fcm_options: {
+          link: String(linkUrl || CONFIG.STORE_DOMAIN)
+        }
+      }
+    };
+    if (imageUrl) messageObj.notification.image = String(imageUrl);
+
+    var resp = UrlFetchApp.fetch(url, {
+      method: "post",
+      contentType: "application/json",
+      headers: { "Authorization": "Bearer " + accessTok },
+      payload: JSON.stringify({ message: messageObj }),
+      muteHttpExceptions: true
+    });
+    return resp.getResponseCode() === 200;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* ============================================================================
+ * SHIPROCKET API INTEGRATION (LIVE SERVICEABILITY ETD, PUSH & WEBHOOK SYNC)
+ * ============================================================================ */
+function getShiprocketAuthToken(forceRefresh) {
+  if (!CONFIG.SHIPROCKET_ENABLED) return { token: "", error: "Shiprocket disabled in CONFIG" };
+  var em = String(CONFIG.SHIPROCKET_EMAIL || "").trim();
+  var pw = String(CONFIG.SHIPROCKET_PASSWORD || "").trim();
+  if (!em || !pw || em.indexOf("YOUR_SHIPROCKET") === 0) {
+    return { token: "", error: "Shiprocket credentials missing in Code.gs" };
+  }
+
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    var cachedTok = cache.get("SB_SR_TOKEN_V1");
+    if (cachedTok) return { token: cachedTok, error: "" };
+  }
+
+  try {
+    var resp = UrlFetchApp.fetch("https://apiv2.shiprocket.in/v1/external/auth/login", {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify({ email: em, password: pw }),
+      muteHttpExceptions: true
+    });
+    var code = resp.getResponseCode();
+    var json = JSON.parse(resp.getContentText() || "{}");
+    if (json && json.token) {
+      cache.put("SB_SR_TOKEN_V1", json.token, 21600);
+      return { token: json.token, error: "" };
+    }
+    return { token: "", error: "Auth HTTP " + code + ": " + (json.message || resp.getContentText().slice(0, 100)) };
+  } catch (e) {
+    return { token: "", error: "Auth Exception: " + e.message };
+  }
+}
+
+function getShiprocketPrimaryPickupName(token) {
+  var configured = String(CONFIG.SHIPROCKET_PICKUP_LOCATION || "Primary").trim();
+  if (!token) return configured;
+  try {
+    var resp = UrlFetchApp.fetch("https://apiv2.shiprocket.in/v1/external/settings/company/pickup", {
+      method: "get",
+      headers: { "Authorization": "Bearer " + token },
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() === 200) {
+      var json = JSON.parse(resp.getContentText() || "{}");
+      var list = (json && json.data && json.data.shipping_address) || [];
+      if (Array.isArray(list) && list.length > 0) {
+        for (var i = 0; i < list.length; i++) {
+          if (String(list[i].pickup_location || "").toLowerCase() === configured.toLowerCase()) {
+            return String(list[i].pickup_location);
+          }
+        }
+        return String(list[0].pickup_location || configured);
+      }
+    }
+  } catch (e) {}
+  return configured;
+}
+
+function formatDayMonthShortIST(dateObj) {
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var dayNum = Number(Utilities.formatDate(dateObj, "Asia/Kolkata", "d"));
+  var monIdx = Number(Utilities.formatDate(dateObj, "Asia/Kolkata", "M")) - 1;
+  return (dayNum < 10 ? "0" + dayNum : String(dayNum)) + " " + months[monIdx];
+}
+
+function buildDeliveryDateRangeFromDays(minDays, maxDays) {
+  var now = new Date();
+  var d1 = new Date(now.getTime() + Math.max(1, minDays) * 24 * 60 * 60 * 1000);
+  var d2 = new Date(now.getTime() + Math.max(minDays + 1, maxDays) * 24 * 60 * 60 * 1000);
+  return formatDayMonthShortIST(d1) + " – " + formatDayMonthShortIST(d2);
+}
+
+function checkServiceabilityWithShiprocket(data) {
+  var pin = String(data.pincode || "").replace(/\D/g, "");
+  if (pin.length !== 6) return { success: false, error: "Invalid 6-digit PIN code" };
+
+  var pickupPin = String(CONFIG.PICKUP_PINCODE || "713142").replace(/\D/g, "");
+  var weightKg = Math.max(0.1, Number(data.weight || 200) / 1000);
+  var codFlag = (data.cod === 0 || String(data.cod) === "0" || data.cod === false) ? 0 : 1;
+  var isWb = ["70", "71", "72", "73", "74"].indexOf(pin.slice(0, 2)) !== -1;
+
+  var auth = getShiprocketAuthToken(false);
+  if (auth.token) {
+    try {
+      var srUrl = "https://apiv2.shiprocket.in/v1/external/courier/serviceability/?" +
+        "pickup_postcode=" + encodeURIComponent(pickupPin) +
+        "&delivery_postcode=" + encodeURIComponent(pin) +
+        "&weight=" + encodeURIComponent(weightKg.toFixed(2)) +
+        "&cod=" + codFlag;
+      var resp = UrlFetchApp.fetch(srUrl, {
+        method: "get",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + auth.token
+        },
+        muteHttpExceptions: true
+      });
+      if (resp.getResponseCode() === 200) {
+        var json = JSON.parse(resp.getContentText() || "{}");
+        var companies = (json && json.data && json.data.available_courier_companies) || [];
+        if (Array.isArray(companies) && companies.length > 0) {
+          var recId = json.data.recommended_courier_company_id;
+          var chosen = null;
+          if (recId) {
+            for (var c = 0; c < companies.length; c++) {
+              if (Number(companies[c].courier_company_id) === Number(recId)) {
+                chosen = companies[c];
+                break;
+              }
+            }
+          }
+          if (!chosen) {
+            companies.sort(function(a, b) {
+              return Number(a.estimated_delivery_days || 99) - Number(b.estimated_delivery_days || 99);
+            });
+            chosen = companies[0];
+          }
+
+          var rawEtd = String(chosen.etd || "").trim();
+          var estDays = Math.max(1, Number(chosen.estimated_delivery_days || (isWb ? 3 : 5)));
+          var etdDateIso = "";
+          var etdRangeStr = "";
+
+          if (rawEtd) {
+            var parsed = new Date(rawEtd);
+            if (!isNaN(parsed.getTime())) {
+              etdDateIso = Utilities.formatDate(parsed, "Asia/Kolkata", "yyyy-MM-dd");
+              var endDt = new Date(parsed.getTime() + 24 * 60 * 60 * 1000);
+              etdRangeStr = formatDayMonthShortIST(parsed) + " – " + formatDayMonthShortIST(endDt);
+            }
+          }
+          if (!etdRangeStr) {
+            etdRangeStr = buildDeliveryDateRangeFromDays(estDays, estDays + 1);
+          }
+
+          return {
+            success: true,
+            serviceable: true,
+            source: "shiprocket",
+            pincode: pin,
+            courierName: String(chosen.courier_name || "Express Courier"),
+            estimatedDays: estDays,
+            etdDate: etdDateIso,
+            etdRange: etdRangeStr,
+            etd: etdRangeStr,
+            deliveryWindow: "9:00 AM - 7:00 PM",
+            codAvailable: codFlag === 1 ? (Number(chosen.cod || 1) === 1) : false
+          };
+        } else if (json && Number(json.status) === 200) {
+          return {
+            success: true,
+            serviceable: false,
+            pincode: pin,
+            error: "Delivery currently unavailable to PIN " + pin
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
+  var minD = (pin === pickupPin) ? 2 : (isWb ? 3 : 5);
+  var maxD = minD + 2;
+  var fallbackRange = buildDeliveryDateRangeFromDays(minD, maxD);
+  return {
+    success: true,
+    serviceable: true,
+    source: "calendar_estimate",
+    pincode: pin,
+    estimatedDays: minD,
+    etdRange: fallbackRange,
+    etd: fallbackRange,
+    deliveryWindow: "9:00 AM - 7:00 PM",
+    codAvailable: true
+  };
+}
+
+function pushOrderRowToShiprocket(orderRow) {
+  var auth = getShiprocketAuthToken(false);
+  if (!auth.token) {
+    auth = getShiprocketAuthToken(true);
+  }
+  if (!auth.token) {
+    return { pushed: false, reason: auth.error || "Shiprocket login failed" };
+  }
+  var token = auth.token;
+
+  var orderId = String(orderRow[0] || "").trim();
+  var existingTxn = String(orderRow[8] || "").trim();
+  if (existingTxn.indexOf("SR:") === 0) {
+    return { pushed: true, alreadyPushed: true, srRef: existingTxn };
+  }
+
+  var custName = String(orderRow[2] || "Customer").trim();
+  var nameParts = custName.split(/\s+/);
+  var firstName = nameParts[0] || "Customer";
+  var lastName = nameParts.slice(1).join(" ") || "Buyer";
+
+  var phone = cleanPhone(orderRow[3] || "");
+  if (phone.length !== 10) {
+    return { pushed: false, error: "Invalid 10-digit customer phone number: " + phone };
+  }
+
+  var rawAddr = String(orderRow[4] || "").trim();
+  var pinMatch = rawAddr.match(/\b(\d{6})\b/);
+  var pincode = pinMatch ? pinMatch[1] : CONFIG.PICKUP_PINCODE;
+  var cleanAddr = rawAddr.replace(/,?\s*PIN:\s*\d{6}/i, "").replace(/\b\d{6}\b/, "").replace(/,\s*$/, "").trim();
+  if (cleanAddr.length < 5) cleanAddr = rawAddr || ("Area PIN " + pincode);
+
+  var city = "Bardhaman", state = "West Bengal";
+  try {
+    var pinResp = UrlFetchApp.fetch("https://api.postalpincode.in/pincode/" + pincode, { muteHttpExceptions: true });
+    var pinJson = JSON.parse(pinResp.getContentText() || "[]");
+    if (Array.isArray(pinJson) && pinJson[0] && pinJson[0].Status === "Success" && pinJson[0].PostOffice && pinJson[0].PostOffice[0]) {
+      city = pinJson[0].PostOffice[0].District || city;
+      state = pinJson[0].PostOffice[0].State || state;
+    }
+  } catch (e) {}
+
+  var totalAmt = Math.max(1, Number(orderRow[6] || 0));
+  var payRaw = String(orderRow[7] || "COD").toUpperCase();
+  var payMethod = (payRaw.indexOf("COD") !== -1 || payRaw.indexOf("CASH") !== -1) ? "COD" : "Prepaid";
+  var rawEmail = String(orderRow[12] || "").trim().toLowerCase();
+  var email = (rawEmail && rawEmail.indexOf("@") !== -1) ? rawEmail : (phone + "@selaibazar.com");
+  var itemsArr = safeParseJSON(orderRow[11], []);
+  var catalog = fetchCatalogMap();
+
+  var totalWeightKg = 0, maxL = 15, maxB = 12, maxH = 6;
+  var srItems = [];
+  var computedSubTotal = 0;
+  if (Array.isArray(itemsArr) && itemsArr.length) {
+    for (var i = 0; i < itemsArr.length; i++) {
+      var it = itemsArr[i] || {};
+      var pid = String(it.id || ("SKU" + (i + 1)));
+      var qty = Math.max(1, Number(it.qty || 1));
+      var unitSellPrice = Math.max(1, Number(it.price || 1));
+      var catMeta = catalog[pid.toLowerCase()] || {};
+      totalWeightKg += ((Number(catMeta.weight || 200) * qty) / 1000);
+      maxL = Math.max(maxL, Number(catMeta.length || 15));
+      maxB = Math.max(maxB, Number(catMeta.width || 12));
+      maxH = Math.max(maxH, Number(catMeta.height || 6));
+      computedSubTotal += (unitSellPrice * qty);
+      srItems.push({
+        name: String(it.title || "SelaiBazar Product").slice(0, 180) + (it.variant ? " (" + it.variant + ")" : ""),
+        sku: (pid + (it.variant ? "-" + String(it.variant).replace(/[^a-zA-Z0-9]/g, "") : "")).slice(0, 48),
+        units: qty,
+        selling_price: unitSellPrice
+      });
+    }
+  } else {
+    srItems.push({ name: String(orderRow[5] || "SelaiBazar Order").slice(0, 180), sku: orderId, units: 1, selling_price: totalAmt });
+    computedSubTotal = totalAmt;
+    totalWeightKg = 0.2;
+  }
+
+  var pickupLocName = getShiprocketPrimaryPickupName(token);
+  var isoDate = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd HH:mm");
+  var shippingChargeDiff = Math.max(0, totalAmt - computedSubTotal);
+  var discountDiff = Math.max(0, computedSubTotal - totalAmt);
+
+  var payload = {
+    order_id: orderId,
+    order_date: isoDate,
+    pickup_location: pickupLocName,
+    billing_customer_name: firstName,
+    billing_last_name: lastName,
+    billing_address: cleanAddr.slice(0, 180),
+    billing_city: city,
+    billing_pincode: Number(pincode),
+    billing_state: state,
+    billing_country: "India",
+    billing_email: email,
+    billing_phone: Number(phone),
+    shipping_is_billing: true,
+    order_items: srItems,
+    payment_method: payMethod,
+    shipping_charges: shippingChargeDiff,
+    total_discount: discountDiff,
+    sub_total: computedSubTotal,
+    length: maxL,
+    breadth: maxB,
+    height: maxH,
+    weight: Math.max(0.1, Number(totalWeightKg.toFixed(2)))
+  };
+  if (CONFIG.SHIPROCKET_CHANNEL_ID) payload.channel_id = CONFIG.SHIPROCKET_CHANNEL_ID;
+
+  try {
+    var srResp = UrlFetchApp.fetch("https://apiv2.shiprocket.in/v1/external/orders/create/adhoc", {
+      method: "post",
+      contentType: "application/json",
+      headers: { "Authorization": "Bearer " + token },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+    var httpCode = srResp.getResponseCode();
+    var rawBody = srResp.getContentText() || "{}";
+    var srData = JSON.parse(rawBody);
+    if (srData && (srData.order_id || srData.shipment_id)) {
+      var refStr = "SR:" + (srData.order_id || "") + (srData.shipment_id ? "|SHP:" + srData.shipment_id : "");
+      return { pushed: true, srRef: refStr, srOrderId: srData.order_id, shipmentId: srData.shipment_id };
+    }
+    var detailErr = srData.message || "";
+    if (srData.errors) {
+      detailErr += " " + JSON.stringify(srData.errors);
+    }
+    return { pushed: false, error: ("HTTP " + httpCode + ": " + (detailErr || rawBody)).trim() };
+  } catch (e) {
+    return { pushed: false, error: e.message };
+  }
+}
+
+function handleShiprocketWebhookPayload(payloadObj) {
+  try {
+    var srChannelOrdId = String(payloadObj.order_id || payloadObj.channel_order_id || "").trim();
+    var srCurStatus = String(payloadObj.current_status || payloadObj.shipment_status || "").trim().toUpperCase();
+    var awb = String(payloadObj.awb || "").trim();
+    if (!srChannelOrdId || !srCurStatus) return { success: true, ignored: true };
+
+    var mappedStatus = "";
+    if (srCurStatus.indexOf("OUT FOR DELIVERY") !== -1) mappedStatus = "Out for Delivery";
+    else if (srCurStatus.indexOf("DELIVERED") !== -1 && srCurStatus.indexOf("UNDELIVERED") === -1) mappedStatus = "Delivered";
+    else if (srCurStatus.indexOf("SHIPPED") !== -1 || srCurStatus.indexOf("IN TRANSIT") !== -1 || srCurStatus.indexOf("PICKED UP") !== -1) mappedStatus = "Shipped";
+    else if (srCurStatus.indexOf("CANCEL") !== -1 || srCurStatus.indexOf("RTO") !== -1) mappedStatus = "Cancelled";
+    if (!mappedStatus) return { success: true, unmapped: srCurStatus };
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var orderSheet = ss.getSheetByName(SHEETS.ORDERS);
+    if (!orderSheet || orderSheet.getLastRow() < 2) return { success: false };
+
+    var rows = orderSheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      var rowOrdId = String(rows[i][0] || "").trim();
+      var rowTxn = String(rows[i][8] || "").trim();
+      if (rowOrdId === srChannelOrdId || rowTxn.indexOf("SR:" + srChannelOrdId) !== -1) {
+        var prevStatus = String(rows[i][9] || "").trim();
+        if (prevStatus.toLowerCase() === mappedStatus.toLowerCase()) return { success: true, alreadySynced: true };
+
+        var itemsArr = safeParseJSON(rows[i][11], []);
+        if (prevStatus.toLowerCase().indexOf("deliver") === -1 && mappedStatus === "Delivered") {
+          creditDeliveredOrderRewards(ss, rows[i][12], rows[i][3], rows[i][6]);
+          if (rows[i][17]) logDeliveryOtpBackup(ss, rowOrdId, rows[i][2], rows[i][3], rows[i][12], rows[i][17], "Delivered & Verified");
+        } else if (prevStatus.toLowerCase().indexOf("cancel") === -1 && mappedStatus === "Cancelled") {
+          syncStockWithProductsSheet(itemsArr, 1);
+          notifyWatchlistSubscribersOnStockIncrease(ss, itemsArr);
+          refundUsedCoinsOnCancel(ss, rows[i][12], rows[i][3], rows[i][13]);
+          if (rows[i][17]) logDeliveryOtpBackup(ss, rowOrdId, rows[i][2], rows[i][3], rows[i][12], rows[i][17], "Cancelled");
+        }
+
+        var hist = safeParseJSON(rows[i][16], []);
+        hist.push({ status: mappedStatus, time: nowIST() });
+        orderSheet.getRange(i + 1, 10).setValue(mappedStatus);
+        orderSheet.getRange(i + 1, 17).setValue(JSON.stringify(hist));
+        SpreadsheetApp.flush();
+
+        dispatchOrderLifecycleNotification(ss, {
+          orderId: rowOrdId,
+          customerName: rows[i][2],
+          phone: rows[i][3],
+          shippingAddress: rows[i][4],
+          items: rows[i][5],
+          total: rows[i][6],
+          payment: rows[i][7],
+          transactionId: awb ? ("AWB: " + awb) : rowTxn,
+          email: rows[i][12],
+          estimatedDelivery: rows[i][15],
+          deliveryOtp: String(rows[i][17] || "")
+        }, mappedStatus, awb ? ("Courier AWB: " + awb) : "");
+
+        return { success: true, orderId: rowOrdId, status: mappedStatus };
+      }
+    }
+    return { success: true, notFound: srChannelOrdId };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+}
+
+function computeSoldStock(orderSheet) {
+  var sold = {};
+  if (!orderSheet || orderSheet.getLastRow() < 2) return sold;
+  var rows = orderSheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var st = String(rows[i][9] || "").toLowerCase();
+    if (st.indexOf("cancel") !== -1 || st === "pending payment" || st === "payment failed") continue;
+    var items = safeParseJSON(rows[i][11], []);
+    if (Array.isArray(items)) {
+      for (var k = 0; k < items.length; k++) {
+        if (items[k] && items[k].id) {
+          sold[String(items[k].id)] = (sold[String(items[k].id)] || 0) + Number(items[k].qty || 1);
+        }
+      }
+    }
+  }
+  return sold;
+}
+
+/* ============================================================================
+ * PHONEPE STANDARD CHECKOUT (WITH SERVER-SIDE PRICE & STOCK LOCK)
+ * ============================================================================ */
+function getPhonePeBaseUrl() {
+  return String(CONFIG.PHONEPE_ENV || "PRODUCTION").toUpperCase() === "SANDBOX"
+    ? "https://api-preprod.phonepe.com/apis/pg-sandbox"
+    : "https://api.phonepe.com/apis/hermes";
+}
+
+function sha256HexString(inputStr) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, inputStr, Utilities.Charset.UTF_8);
+  var hex = "";
+  for (var i = 0; i < digest.length; i++) {
+    var b = digest[i];
+    if (b < 0) b += 256;
+    var h = b.toString(16);
+    if (h.length === 1) h = "0" + h;
+    hex += h;
+  }
+  return hex;
+}
+
+function initiatePhonePePayment(data) {
+  var merchantId = String(CONFIG.PHONEPE_MERCHANT_ID || "").trim();
+  var saltKey = String(CONFIG.PHONEPE_SALT_KEY || "").trim();
+  var saltIndex = String(CONFIG.PHONEPE_SALT_INDEX || "1").trim();
+
+  if (!merchantId || !saltKey || merchantId.indexOf("YOUR_PHONEPE") === 0 || saltKey.indexOf("YOUR_PHONEPE") === 0) {
+    return { success: false, error: "PhonePe API credentials not configured yet. Please select COD or configure PhonePe keys." };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sessionUser = verifyCustomerSessionToken(ss, data.email || "", data.phone || "", data.sessionToken);
+  if (!sessionUser) {
+    return { success: false, error: "Please login first to place your order." };
+  }
+  var orderSheet = ensureSheetHeaders(ss, SHEETS.ORDERS, ORDERS_HEADERS);
+
+  var itemsList = safeParseJSON(data.itemsData, []);
+  if (!Array.isArray(itemsList) || !itemsList.length) return { success: false, error: "Items missing." };
+
+  var verified = verifyAndPriceOrderServerSide(ss, data, itemsList, false);
+  if (!verified.ok) return { success: false, error: verified.error || "Order validation failed." };
+
+  var orderId = String(data.orderId || ("SB" + Date.now().toString().slice(-8))).trim();
+  var merchantTxnId = "SBTXN" + Date.now() + Math.floor(100 + Math.random() * 899);
+  var phone = cleanPhone(data.phone || "");
+  var email = String(data.email || "").trim().toLowerCase();
+  var finalTotal = verified.grandTotal;
+  var rec = verified.userRec;
+
+  var fullShipAddr = String(data.shippingAddress || "").trim();
+  if (rec && !rec.savedAddress && fullShipAddr) {
+    ss.getSheetByName(SHEETS.USERS).getRange(rec.rowNum, 14).setValue(fullShipAddr);
+    rec.savedAddress = fullShipAddr;
+  }
+
+  var nowStr = nowIST();
+  var redirectBase = String(data.redirectBaseUrl || CONFIG.STORE_DOMAIN).trim();
+  var sep = redirectBase.indexOf("?") === -1 ? "?" : "&";
+  var redirectUrl = redirectBase + sep + "pp_txn=" + encodeURIComponent(merchantTxnId);
+
+  var ppPayload = {
+    merchantId: merchantId,
+    merchantTransactionId: merchantTxnId,
+    merchantUserId: "MUID_" + (phone || orderId),
+    amount: Math.round(finalTotal * 100),
+    redirectUrl: redirectUrl,
+    redirectMode: "REDIRECT",
+    callbackUrl: ScriptApp.getService().getUrl(),
+    mobileNumber: phone,
+    paymentInstrument: { type: "PAY_PAGE" }
+  };
+
+  var base64Body = Utilities.base64Encode(JSON.stringify(ppPayload));
+  var apiPath = "/pg/v1/pay";
+  var xVerify = sha256HexString(base64Body + apiPath + saltKey) + "###" + saltIndex;
+
+  try {
+    var resp = UrlFetchApp.fetch(getPhonePeBaseUrl() + apiPath, {
+      method: "post",
+      contentType: "application/json",
+      headers: {
+        "X-VERIFY": xVerify,
+        "accept": "application/json"
+      },
+      payload: JSON.stringify({ request: base64Body }),
+      muteHttpExceptions: true
+    });
+    var resJson = JSON.parse(resp.getContentText() || "{}");
+    var payPageUrl = resJson && resJson.data && resJson.data.instrumentResponse && resJson.data.instrumentResponse.redirectInfo
+      ? resJson.data.instrumentResponse.redirectInfo.url
+      : "";
+
+    if (resJson && resJson.success === true && payPageUrl) {
+      var verifiedSummary = verified.items.map(function(c) { return c.title + (c.variant ? " (" + c.variant + ")" : "") + " x" + c.qty; }).join(" | ");
+      var prepaidDeliveryOtp = generatePrepaidDeliveryOtp();
+      orderSheet.appendRow([
+        orderId, nowStr, String(data.customerName || "").trim(), phone,
+        fullShipAddr, verifiedSummary,
+        finalTotal, "PhonePe", merchantTxnId,
+        "Pending Payment", "", JSON.stringify(verified.items),
+        (rec && isRealEmail(rec.email)) ? rec.email : (email || (phone + "@selaibazar.user")),
+        "Delivery: ₹" + verified.shippingFee + (verified.couponDiscount > 0 ? " | Coupon: -₹" + verified.couponDiscount : "") + (verified.coinsUsed > 0 ? " | Coins Used: " + verified.coinsUsed : ""),
+        String(verified.gstAmount), String(data.estimatedDelivery || buildDeliveryDateRangeFromDays(3, 5)),
+        JSON.stringify([{ status: "Pending Payment", time: nowStr }]),
+        prepaidDeliveryOtp
+      ]);
+      SpreadsheetApp.flush();
+      return {
+        success: true,
+        orderId: orderId,
+        merchantTransactionId: merchantTxnId,
+        redirectUrl: payPageUrl
+      };
+    }
+    return { success: false, error: (resJson && resJson.message) || "PhonePe initiation failed. Order not placed." };
+  } catch (e) {
+    return { success: false, error: "PhonePe gateway connection error: " + e.message };
+  }
+}
+
+function verifyPhonePePayment(data) {
+  var merchantTxnId = String(data.merchantTransactionId || "").trim();
+  if (!merchantTxnId) return { success: false, paymentVerified: false, error: "Transaction ID missing." };
+
+  var merchantId = String(CONFIG.PHONEPE_MERCHANT_ID || "").trim();
+  var saltKey = String(CONFIG.PHONEPE_SALT_KEY || "").trim();
+  var saltIndex = String(CONFIG.PHONEPE_SALT_INDEX || "1").trim();
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var orderSheet = ss.getSheetByName(SHEETS.ORDERS);
+  if (!orderSheet || orderSheet.getLastRow() < 2) {
+    return { success: false, paymentVerified: false, error: "Order record not found." };
+  }
+
+  var rows = orderSheet.getDataRange().getValues();
+  var targetRow = -1;
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var txnCol = String(rows[i][8] || "").trim();
+    if (txnCol === merchantTxnId || txnCol.indexOf(merchantTxnId) !== -1) {
+      targetRow = i + 1;
+      break;
+    }
+  }
+  if (targetRow === -1) {
+    return { success: false, paymentVerified: false, error: "Order not found for transaction." };
+  }
+
+  var curStatus = String(rows[targetRow - 1][9] || "").trim();
+  if (curStatus !== "Pending Payment" && curStatus !== "Payment Failed") {
+    return {
+      success: true,
+      paymentVerified: true,
+      orderId: String(rows[targetRow - 1][0] || ""),
+      providerReferenceId: String(rows[targetRow - 1][8] || merchantTxnId),
+      deliveryOtp: String(rows[targetRow - 1][17] || "")
+    };
+  }
+
+  var statusPath = "/pg/v1/status/" + merchantId + "/" + merchantTxnId;
+  var xVerify = sha256HexString(statusPath + saltKey) + "###" + saltIndex;
+
+  try {
+    var resp = UrlFetchApp.fetch(getPhonePeBaseUrl() + statusPath, {
+      method: "get",
+      headers: {
+        "Content-Type": "application/json",
+        "X-VERIFY": xVerify,
+        "X-MERCHANT-ID": merchantId,
+        "accept": "application/json"
+      },
+      muteHttpExceptions: true
+    });
+    var resJson = JSON.parse(resp.getContentText() || "{}");
+    var code = String(resJson.code || "").toUpperCase();
+    var state = String((resJson.data && resJson.data.state) || "").toUpperCase();
+    var providerRefId = String((resJson.data && resJson.data.transactionId) || merchantTxnId);
+
+    if (resJson && resJson.success === true && (code === "PAYMENT_SUCCESS" || state === "COMPLETED")) {
+      var orderId = String(rows[targetRow - 1][0] || "");
+      var itemsList = safeParseJSON(rows[targetRow - 1][11], []);
+      var infoStr = String(rows[targetRow - 1][13] || "");
+      var mCoins = infoStr.match(/Coins Used:\s*(\d+)/i);
+      var coinsUsed = mCoins ? parseInt(mCoins[1], 10) : 0;
+
+      if (coinsUsed > 0) {
+        var rec = findUnifiedUserRow(ss, rows[targetRow - 1][12], rows[targetRow - 1][3]);
+        if (rec) {
+          ss.getSheetByName(SHEETS.USERS).getRange(rec.rowNum, 7).setValue(Math.max(0, rec.coins - coinsUsed));
+        }
+      }
+
+      var hist = safeParseJSON(rows[targetRow - 1][16], []);
+      hist.push({ status: "Processing", time: nowIST() });
+      var deliveryOtp = String(rows[targetRow - 1][17] || "").trim() || generatePrepaidDeliveryOtp();
+
+      orderSheet.getRange(targetRow, 9).setValue(providerRefId);
+      orderSheet.getRange(targetRow, 10).setValue("Processing");
+      orderSheet.getRange(targetRow, 17).setValue(JSON.stringify(hist));
+      orderSheet.getRange(targetRow, 18).setValue(deliveryOtp);
+      SpreadsheetApp.flush();
+
+      logDeliveryOtpBackup(ss, orderId, rows[targetRow - 1][2], rows[targetRow - 1][3], rows[targetRow - 1][12], deliveryOtp, "Active");
+      syncStockWithProductsSheet(itemsList, -1);
+
+      dispatchOrderLifecycleNotification(ss, {
+        orderId: orderId,
+        customerName: rows[targetRow - 1][2],
+        phone: rows[targetRow - 1][3],
+        shippingAddress: rows[targetRow - 1][4],
+        items: rows[targetRow - 1][5],
+        total: rows[targetRow - 1][6],
+        payment: "PhonePe Paid",
+        transactionId: providerRefId,
+        email: rows[targetRow - 1][12],
+        estimatedDelivery: rows[targetRow - 1][15],
+        deliveryOtp: deliveryOtp
+      }, "Processing", "");
+
+      return {
+        success: true,
+        paymentVerified: true,
+        orderId: orderId,
+        providerReferenceId: providerRefId,
+        deliveryOtp: deliveryOtp
+      };
+    }
+
+    orderSheet.getRange(targetRow, 10).setValue("Payment Failed");
+    orderSheet.getRange(targetRow, 11).setValue("PhonePe status: " + (code || state || "CANCELLED_OR_FAILED"));
+    SpreadsheetApp.flush();
+
+    return {
+      success: false,
+      paymentVerified: false,
+      error: "Payment was not completed (" + (code || state || "Cancelled") + "). Order NOT placed."
+    };
+  } catch (e) {
+    return {
+      success: false,
+      paymentVerified: false,
+      error: "Unable to verify PhonePe payment: " + e.message
+    };
+  }
+}
+
+/* ============================================================================
+ * USER ACCOUNTS, COINS, WISHLIST & REFERRALS
+ * ============================================================================ */
+function findUnifiedUserRow(ss, email, phone) {
+  var sh = ensureSheetHeaders(ss, SHEETS.USERS, [
+    "Email", "Name", "Phone", "Joined Date", "Auth Provider",
+    "Wishlist", "Coins", "Total Spent", "Milestone Claimed",
+    "Promo Enabled", "Referral Code", "Referred By", "Device ID", "Saved Address", "Session Token"
+  ]);
+  if (sh.getLastRow() < 2) return null;
+  var em = String(email || "").trim().toLowerCase();
+  var ph = cleanPhone(phone || "");
+  var rows = sh.getDataRange().getValues();
+
+  if (isRealEmail(em)) {
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0] || "").trim().toLowerCase() === em) {
+        return buildUserRowObj(sh, rows[i], i + 1);
+      }
+    }
+  }
+  if (ph.length === 10) {
+    for (var j = 1; j < rows.length; j++) {
+      if (cleanPhone(rows[j][2] || "") === ph) {
+        return buildUserRowObj(sh, rows[j], j + 1);
+      }
+    }
+  }
+  if (em) {
+    for (var k = 1; k < rows.length; k++) {
+      if (String(rows[k][0] || "").trim().toLowerCase() === em) {
+        return buildUserRowObj(sh, rows[k], k + 1);
+      }
+    }
+  }
+  return null;
+}
+
+function buildUserRowObj(sh, r, rowNum) {
+  return {
+    sh: sh,
+    rowNum: rowNum,
+    email: String(r[0] || "").trim().toLowerCase(),
+    name: String(r[1] || "").trim(),
+    phone: cleanPhone(r[2] || ""),
+    provider: String(r[4] || "").trim(),
+    wishlist: safeParseJSON(r[5], []),
+    coins: Number(r[6] || 0),
+    totalSpent: Number(r[7] || 0),
+    promoEnabled: String(r[9] || "No").toLowerCase() === "yes",
+    referralCode: String(r[10] || "").trim(),
+    deviceId: String(r[12] || "").trim(),
+    savedAddress: String(r[13] || "").trim(),
+    sessionToken: String(r[14] || "").trim()
+  };
+}
+
+function verifyCustomerSessionToken(ss, email, phone, token) {
+  var tok = String(token || "").trim();
+  if (!tok) return null;
+  var rec = findUnifiedUserRow(ss, email, phone);
+  if (rec && rec.sessionToken && rec.sessionToken === tok) return rec;
+  var sh = ss.getSheetByName(SHEETS.USERS);
+  if (!sh || sh.getLastRow() < 2) return null;
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][14] || "").trim() === tok) {
+      return buildUserRowObj(sh, rows[i], i + 1);
+    }
+  }
+  return null;
+}
+
+function mergeDuplicateUserIfNeeded(ss, primaryRowObj, incomingEmail, incomingPhone) {
+  var sh = ss.getSheetByName(SHEETS.USERS);
+  if (!sh || sh.getLastRow() < 2 || !primaryRowObj) return primaryRowObj;
+  var rows = sh.getDataRange().getValues();
+  var em = String(incomingEmail || "").trim().toLowerCase();
+  var ph = cleanPhone(incomingPhone || "");
+
+  for (var i = 1; i < rows.length; i++) {
+    var rNum = i + 1;
+    if (rNum === primaryRowObj.rowNum) continue;
+    var rEm = String(rows[i][0] || "").trim().toLowerCase();
+    var rPh = cleanPhone(rows[i][2] || "");
+
+    var shouldMerge = (isRealEmail(em) && rEm === em) || (ph.length === 10 && rPh === ph);
+    if (shouldMerge) {
+      var extraCoins = Number(rows[i][6] || 0);
+      var extraSpent = Number(rows[i][7] || 0);
+      var extraWish = safeParseJSON(rows[i][5], []);
+      var mergedWish = Array.from(new Set([].concat(primaryRowObj.wishlist || [], extraWish || [])));
+
+      sh.getRange(primaryRowObj.rowNum, 6).setValue(JSON.stringify(mergedWish));
+      sh.getRange(primaryRowObj.rowNum, 7).setValue(Math.max(0, primaryRowObj.coins + extraCoins));
+      sh.getRange(primaryRowObj.rowNum, 8).setValue(Math.max(0, primaryRowObj.totalSpent + extraSpent));
+      if (!primaryRowObj.phone && rPh) sh.getRange(primaryRowObj.rowNum, 3).setValue(rPh);
+      if (!isRealEmail(primaryRowObj.email) && isRealEmail(rEm)) sh.getRange(primaryRowObj.rowNum, 1).setValue(rEm);
+      if (!primaryRowObj.savedAddress && rows[i][13]) sh.getRange(primaryRowObj.rowNum, 14).setValue(rows[i][13]);
+
+      sh.deleteRow(rNum);
+      return findUnifiedUserRow(ss, isRealEmail(primaryRowObj.email) ? primaryRowObj.email : em, primaryRowObj.phone || ph);
+    }
+  }
+  return primaryRowObj;
+}
+
+function awardReferralCoinsIfEligible(ss, referredByCode, newUserIdentifier, deviceId) {
+  var code = String(referredByCode || "").trim().toUpperCase();
+  if (!code) return;
+  var uSh = ss.getSheetByName(SHEETS.USERS);
+  if (!uSh || uSh.getLastRow() < 2) return;
+  var rows = uSh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var rCode = String(rows[i][10] || "").trim().toUpperCase();
+    var rDev = String(rows[i][12] || "").trim();
+    if (rCode === code) {
+      if (deviceId && rDev && deviceId === rDev) return;
+      var curCoins = Number(rows[i][6] || 0);
+      uSh.getRange(i + 1, 7).setValue(curCoins + CONFIG.REFERRAL_BONUS_COINS);
+      var refSh = ensureSheetHeaders(ss, SHEETS.REFERRALS, [
+        "Timestamp", "Referrer Email", "Referrer Phone", "Referral Code", "New User Identifier", "Device ID", "Coins Awarded"
+      ]);
+      refSh.appendRow([nowIST(), String(rows[i][0] || ""), cleanPhone(rows[i][2] || ""), code, newUserIdentifier, deviceId, CONFIG.REFERRAL_BONUS_COINS]);
+      break;
+    }
+  }
+}
+
+function handleUserAuthSync(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.USERS, [
+    "Email", "Name", "Phone", "Joined Date", "Auth Provider",
+    "Wishlist", "Coins", "Total Spent", "Milestone Claimed",
+    "Promo Enabled", "Referral Code", "Referred By", "Device ID", "Saved Address", "Session Token"
+  ]);
+  var email = String(data.email || "").trim().toLowerCase();
+  var phone = cleanPhone(data.phone || "");
+  var name = String(data.name || "").trim();
+  var provider = String(data.provider || "Google");
+  var deviceId = String(data.deviceId || "").trim();
+  var referredBy = String(data.referredBy || "").trim().toUpperCase();
+  if (!email && !phone) return { success: false, error: "Email or phone required." };
+
+  var sessionToken = "SB_" + Utilities.getUuid().replace(/-/g, "");
+  var existing = findUnifiedUserRow(ss, email, phone);
+  if (existing) {
+    if (isRealEmail(email) && !isRealEmail(existing.email)) {
+      if (isEmailUsedByAnotherAccount(ss, email, existing.email, existing.phone)) {
+        return { success: false, error: "This email is already registered. Please use a different email ID." };
+      }
+      sh.getRange(existing.rowNum, 1).setValue(email);
+      existing.email = email;
+    }
+    if (phone.length === 10 && !existing.phone) {
+      sh.getRange(existing.rowNum, 3).setValue(phone);
+      existing.phone = phone;
+    }
+    if (name && (!existing.name || existing.name.indexOf("Customer ") === 0)) {
+      sh.getRange(existing.rowNum, 2).setValue(name);
+      existing.name = name;
+    }
+    sh.getRange(existing.rowNum, 15).setValue(sessionToken);
+
+    return {
+      success: true,
+      isNewUser: false,
+      sessionToken: sessionToken,
+      email: existing.email || email,
+      name: existing.name || name || "Customer",
+      phone: existing.phone || phone,
+      coins: existing.coins,
+      totalSpent: existing.totalSpent,
+      spend60d: existing.totalSpent,
+      promoEnabled: existing.promoEnabled,
+      referralCode: existing.referralCode,
+      wishlist: existing.wishlist,
+      savedAddress: existing.savedAddress
+    };
+  }
+
+  var newName = name || (phone ? "Customer " + phone.slice(-4) : email.split("@")[0]);
+  var newRef = "SB" + newName.replace(/[^a-zA-Z]/g, "").toUpperCase().slice(0, 4).padEnd(3, "X") + (phone ? phone.slice(-4) : String(Math.floor(1000 + Math.random() * 9000)));
+  sh.appendRow([email, newName, phone, nowIST(), provider, "[]", CONFIG.SIGNUP_BONUS_COINS, 0, "No", "No", newRef, referredBy, deviceId, "", sessionToken]);
+
+  if (referredBy) {
+    awardReferralCoinsIfEligible(ss, referredBy, email || phone, deviceId);
+  }
+
+  return {
+    success: true,
+    isNewUser: true,
+    sessionToken: sessionToken,
+    email: email,
+    name: newName,
+    phone: phone,
+    coins: CONFIG.SIGNUP_BONUS_COINS,
+    totalSpent: 0,
+    spend60d: 0,
+    promoEnabled: false,
+    referralCode: newRef,
+    wishlist: [],
+    savedAddress: ""
+  };
+}
+
+function updateUserProfile(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!verifyCustomerSessionToken(ss, data.email || "", data.phone || "", data.sessionToken)) {
+    return { success: false, error: "Session expired. Please login again." };
+  }
+  var rec = findUnifiedUserRow(ss, data.email || "", data.phone || "");
+  if (!rec) return { success: false, error: "User not found." };
+  var sh = ss.getSheetByName(SHEETS.USERS);
+  var newPh = data.phone ? cleanPhone(data.phone) : rec.phone;
+  if (data.name) sh.getRange(rec.rowNum, 2).setValue(String(data.name).trim());
+  if (newPh) sh.getRange(rec.rowNum, 3).setValue(newPh);
+  if (data.savedAddress !== undefined) sh.getRange(rec.rowNum, 14).setValue(String(data.savedAddress || ""));
+  rec = mergeDuplicateUserIfNeeded(ss, rec, rec.email, newPh);
+  return { success: true, phone: newPh, coins: rec ? rec.coins : 0 };
+}
+
+function verifyEmailVerificationOTP(data) {
+  var targetEmail = String(data.targetEmail || "").trim().toLowerCase();
+  var enteredOtp = String(data.otp || "").trim();
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (isEmailUsedByAnotherAccount(ss, targetEmail, data.accountEmail || "", data.phone || "")) {
+    return { success: false, error: "This email is already registered. Please use a different email ID." };
+  }
+  var otpSheet = ss.getSheetByName(SHEETS.OTP);
+  if (!otpSheet || otpSheet.getLastRow() < 2) return { success: false, error: "OTP not found." };
+  var rows = otpSheet.getDataRange().getValues();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][0] || "").trim().toLowerCase() === targetEmail && String(rows[i][3] || "") === "Sent" && String(rows[i][1]).trim() === enteredOtp) {
+      otpSheet.getRange(i + 1, 4).setValue("Verified at " + nowIST());
+      var rec = findUnifiedUserRow(ss, data.accountEmail || "", data.phone || "");
+      if (rec) {
+        ss.getSheetByName(SHEETS.USERS).getRange(rec.rowNum, 1).setValue(targetEmail);
+        rec.email = targetEmail;
+        rec = mergeDuplicateUserIfNeeded(ss, rec, targetEmail, rec.phone);
+      }
+      return { success: true, email: targetEmail, phone: rec ? rec.phone : "", coins: rec ? rec.coins : 0 };
+    }
+  }
+  return { success: false, error: "Invalid OTP." };
+}
+
+/* ============================================================================
+ * LIVE CHAT & ORDER SUPPORT LOGS
+ * ============================================================================ */
+function saveLiveChatBackup(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.CHATS, CHAT_HEADERS);
+  var chatId = String(data.chatId || "").trim();
+  var userTag = String(data.phone || data.email || data.userName || "Customer").trim();
+  var ts = nowIST();
+  if (data.userMessage) {
+    sh.appendRow([ts, "LIVE_CHAT", userTag, "Customer", String(data.userMessage), chatId]);
+  }
+  if (data.supportReply) {
+    sh.appendRow([ts, "LIVE_CHAT", userTag, "Support", String(data.supportReply), chatId]);
+  }
+  return { success: true, chatId: chatId };
+}
+
+function saveOrderChatLog(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.CHATS, CHAT_HEADERS);
+  sh.appendRow([nowIST(), String(data.orderId || ""), String(data.user || "Customer"), String(data.sender || "Customer"), String(data.message || ""), ""]);
+  return { success: true };
+}
+
+function getOrderChatLogs(data) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.CHATS);
+  if (!sh || sh.getLastRow() < 2) return { success: true, chats: [] };
+  var targetOrder = String(data.orderId || "").trim();
+  var rows = sh.getDataRange().getValues(), out = [];
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (!targetOrder || String(rows[i][1] || "").trim() === targetOrder) {
+      out.push({
+        time: String(rows[i][0] || ""),
+        orderId: String(rows[i][1] || ""),
+        user: String(rows[i][2] || ""),
+        sender: String(rows[i][3] || ""),
+        message: String(rows[i][4] || ""),
+        chatId: String(rows[i][5] || "")
+      });
+    }
+  }
+  return { success: true, chats: targetOrder ? out.reverse() : out };
+}
+
+/* ============================================================================
+ * WATCHLIST RESTOCK ALERTS & PROMO COUPONS
+ * ============================================================================ */
+function notifyWatchlistSubscribersOnStockIncrease(ss, itemsArr) {
+  if (!Array.isArray(itemsArr) || !itemsArr.length) return;
+  var subSheet = ss.getSheetByName(SHEETS.PUSH_SUBSCRIBERS);
+  if (!subSheet || subSheet.getLastRow() < 2) return;
+  var catalog = fetchCatalogMap();
+  var notifSheet = ensureSheetHeaders(ss, SHEETS.NOTIFICATIONS, ["Notification ID", "Title", "Message", "Link", "Badge", "Status", "Date", "Image URL", "Coupon Code"]);
+  var rows = subSheet.getDataRange().getValues();
+  var alertedPids = {};
+
+  for (var k = 0; k < itemsArr.length; k++) {
+    var pid = String(itemsArr[k].id || "").trim();
+    if (!pid || alertedPids[pid]) continue;
+    var catP = catalog[pid.toLowerCase()];
+    if (!catP || Number(catP.stock || 0) <= 0) continue;
+
+    var prodLink = CONFIG.STORE_DOMAIN + "/?product=" + encodeURIComponent(pid) + "#product-" + pid;
+    var prodImg = resolveDriveUrl(catP.image || "");
+    var hasWatcher = false;
+
+    for (var r = 1; r < rows.length; r++) {
+      var wl = safeParseJSON(rows[r][13], []);
+      if (Array.isArray(wl) && wl.map(String).indexOf(pid) !== -1) {
+        hasWatcher = true;
+        var fcmTok = String(rows[r][7] || "").trim();
+        var permSt = String(rows[r][8] || "").toLowerCase();
+        var em = String(rows[r][3] || "").trim().toLowerCase();
+
+        if (fcmTok && permSt === "allowed") {
+          sendFcmWebPushToToken(fcmTok, "Back in Stock: " + catP.title, "Your saved wishlist item is back in stock! Order before it sells out.", prodLink, prodImg);
+        }
+
+        if (isRealEmail(em)) {
+          try {
+            MailApp.sendEmail({
+              to: em,
+              name: CONFIG.STORE_NAME,
+              subject: "Back in Stock: " + catP.title,
+              htmlBody: "<p>Good news! <b>" + catP.title + "</b> from your wishlist is now back in stock on SelaiBazar.com. <a href='" + prodLink + "'>Order Now</a></p>"
+            });
+          } catch (e) {}
+        }
+
+        subSheet.getRange(r + 1, 16).setValue(nowIST());
+      }
+    }
+
+    if (hasWatcher) {
+      alertedPids[pid] = true;
+      notifSheet.appendRow([
+        "RST" + Date.now().toString().slice(-6) + "_" + pid,
+        "Back in Stock: " + catP.title,
+        "A product from customer watchlists is now available in stock!",
+        prodLink,
+        "RESTOCK",
+        "Yes",
+        nowIST(),
+        prodImg,
+        ""
+      ]);
+    }
+  }
+}
+
+function validatePromoCoupon(data) {
+  var code = String(data.code || "").trim().toUpperCase();
+  var subtotal = Number(data.subtotal || 0);
+  if (!code) return { success: false, error: "Enter promo code." };
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.COUPONS);
+  if (!sh || sh.getLastRow() < 2) return { success: false, error: "Invalid promo code." };
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim().toUpperCase() === code) {
+      var st = String(rows[i][5] || "").trim().toLowerCase();
+      if (st !== "active" && st !== "yes") return { success: false, error: "Coupon is inactive or expired." };
+      var type = String(rows[i][1] || "fixed").trim().toLowerCase();
+      var val = Number(rows[i][2] || 0);
+      var minOrd = Number(rows[i][3] || 0);
+      var maxDisc = Number(rows[i][4] || 0);
+      if (subtotal < minOrd) return { success: false, error: "Minimum order ₹" + minOrd + " required for this coupon." };
+      var discount = type === "percent" ? Math.round((subtotal * val) / 100) : val;
+      if (maxDisc > 0 && discount > maxDisc) discount = maxDisc;
+      discount = Math.min(discount, subtotal);
+      return { success: true, code: code, type: type, value: val, discount: discount };
+    }
+  }
+  return { success: false, error: "Invalid promo code." };
+}
+
+/* ============================================================================
+ * ORDERS (SERVER-SIDE TAMPER-PROOF), CANCELLATIONS, RETURNS & EXCHANGES
+ * ============================================================================ */
+function createNewOrder(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sessionUser = verifyCustomerSessionToken(ss, data.email || "", data.phone || "", data.sessionToken);
+  if (!sessionUser) {
+    return { success: false, error: "Please login first to place your order." };
+  }
+  var orderSheet = ensureSheetHeaders(ss, SHEETS.ORDERS, ORDERS_HEADERS);
+  var itemsList = safeParseJSON(data.itemsData, []);
+  if (!Array.isArray(itemsList) || !itemsList.length) return { success: false, error: "Items missing." };
+
+  var payMethod = String(data.paymentMethod || "COD");
+  var isCodOrder = payMethod.toUpperCase().indexOf("COD") !== -1;
+
+  var verified = verifyAndPriceOrderServerSide(ss, data, itemsList, isCodOrder);
+  if (!verified.ok) return { success: false, error: verified.error || "Order validation failed." };
+
+  var orderId = String(data.orderId || ("SB" + Date.now().toString().slice(-8))).trim();
+  var phone = cleanPhone(data.phone || "");
+  var email = String(data.email || "").trim().toLowerCase();
+  var fullShipAddr = String(data.shippingAddress || "").trim();
+  var rec = verified.userRec;
+
+  if (rec) {
+    var uSh = ss.getSheetByName(SHEETS.USERS);
+    if (verified.coinsUsed > 0) {
+      uSh.getRange(rec.rowNum, 7).setValue(Math.max(0, rec.coins - verified.coinsUsed));
+    }
+    if (!rec.savedAddress && fullShipAddr) {
+      uSh.getRange(rec.rowNum, 14).setValue(fullShipAddr);
+      rec.savedAddress = fullShipAddr;
+    }
+  }
+
+  var nowStr = nowIST();
+  var verifiedSummary = verified.items.map(function(c) { return c.title + (c.variant ? " (" + c.variant + ")" : "") + " x" + c.qty; }).join(" | ");
+  var finalEmail = (rec && isRealEmail(rec.email)) ? rec.email : (email || (phone + "@selaibazar.user"));
+  var estDel = String(data.estimatedDelivery || buildDeliveryDateRangeFromDays(3, 5));
+  var initStatus = String(data.status || "Processing");
+  var prepaidOtp = isCodOrder ? "" : generatePrepaidDeliveryOtp();
+
+  orderSheet.appendRow([
+    orderId, nowStr, String(data.customerName || "").trim(), phone,
+    fullShipAddr, verifiedSummary,
+    verified.grandTotal, payMethod, String(data.transactionId || ""),
+    initStatus, "", JSON.stringify(verified.items),
+    finalEmail,
+    "Delivery: ₹" + verified.shippingFee + (verified.couponDiscount > 0 ? " | Coupon: -₹" + verified.couponDiscount : "") + (verified.coinsUsed > 0 ? " | Coins Used: " + verified.coinsUsed : ""),
+    String(verified.gstAmount), estDel,
+    JSON.stringify([{ status: initStatus, time: nowStr }]),
+    prepaidOtp
+  ]);
+
+  if (prepaidOtp) {
+    logDeliveryOtpBackup(ss, orderId, String(data.customerName || "").trim(), phone, finalEmail, prepaidOtp, "Active");
+  }
+
+  syncStockWithProductsSheet(verified.items, -1);
+
+  dispatchOrderLifecycleNotification(ss, {
+    orderId: orderId,
+    customerName: String(data.customerName || "").trim(),
+    phone: phone,
+    shippingAddress: fullShipAddr,
+    items: verifiedSummary,
+    total: verified.grandTotal,
+    payment: payMethod,
+    transactionId: String(data.transactionId || ""),
+    email: finalEmail,
+    estimatedDelivery: estDel,
+    deliveryOtp: prepaidOtp
+  }, initStatus, "");
+
+  return { success: true, orderId: orderId, totalAmount: verified.grandTotal, deliveryOtp: prepaidOtp };
+}
+
+function refundUsedCoinsOnCancel(ss, email, phone, infoStr) {
+  var m = String(infoStr || "").match(/Coins Used:\s*(\d+)/i);
+  var used = m ? parseInt(m[1], 10) : 0;
+  if (used > 0) {
+    var rec = findUnifiedUserRow(ss, email, phone);
+    if (rec) {
+      ss.getSheetByName(SHEETS.USERS).getRange(rec.rowNum, 7).setValue(Math.max(0, rec.coins + used));
+    }
+  }
+}
+
+function creditDeliveredOrderRewards(ss, email, phone, orderAmount) {
+  var rec = findUnifiedUserRow(ss, email, phone);
+  if (!rec) return;
+  var uSh = ss.getSheetByName(SHEETS.USERS);
+  var amt = Math.max(0, Number(orderAmount || 0));
+  var earnedCoins = Math.floor(amt / 100) * CONFIG.PER_HUNDRED_DELIVERED_COINS;
+  uSh.getRange(rec.rowNum, 7).setValue(Math.max(0, rec.coins + earnedCoins));
+  uSh.getRange(rec.rowNum, 8).setValue(Math.max(0, rec.totalSpent + amt));
+}
+
+function updateOrderStatusAdmin(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var orderSheet = ss.getSheetByName(SHEETS.ORDERS);
+  if (!orderSheet || orderSheet.getLastRow() < 2) return { success: false, error: "Orders missing." };
+  var orderId = String(data.orderId || "").trim(), newStatus = String(data.newStatus || data.status || "").trim();
+  var rows = orderSheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === orderId) {
+      var prevLow = String(rows[i][9] || "").toLowerCase(), nextLow = newStatus.toLowerCase();
+      var itemsArr = safeParseJSON(rows[i][11], []);
+      if (prevLow.indexOf("cancel") !== -1 && nextLow.indexOf("cancel") === -1) {
+        syncStockWithProductsSheet(itemsArr, -1);
+      } else if (prevLow.indexOf("cancel") === -1 && nextLow.indexOf("cancel") !== -1) {
+        syncStockWithProductsSheet(itemsArr, 1);
+        notifyWatchlistSubscribersOnStockIncrease(ss, itemsArr);
+        refundUsedCoinsOnCancel(ss, rows[i][12], rows[i][3], rows[i][13]);
+        if (rows[i][17]) logDeliveryOtpBackup(ss, orderId, rows[i][2], rows[i][3], rows[i][12], rows[i][17], "Cancelled");
+      }
+      if (prevLow.indexOf("deliver") === -1 && nextLow.indexOf("deliver") !== -1) {
+        creditDeliveredOrderRewards(ss, rows[i][12], rows[i][3], rows[i][6]);
+        if (rows[i][17]) logDeliveryOtpBackup(ss, orderId, rows[i][2], rows[i][3], rows[i][12], rows[i][17], "Delivered & Verified");
+      }
+
+      var srRes = null;
+      var updatedTxn = String(rows[i][8] || "").trim();
+      var payTypeStr = String(rows[i][7] || "COD").toUpperCase();
+      var isPrepaidOrd = payTypeStr.indexOf("COD") === -1 && payTypeStr.indexOf("CASH") === -1 && payTypeStr.indexOf("EXCHANGE") === -1;
+      var existingOtp = String(rows[i][17] || "").trim();
+      if (isPrepaidOrd && !existingOtp && nextLow !== "delivered" && nextLow.indexOf("cancel") === -1) {
+        existingOtp = generatePrepaidDeliveryOtp();
+        orderSheet.getRange(i + 1, 18).setValue(existingOtp);
+        logDeliveryOtpBackup(ss, orderId, rows[i][2], rows[i][3], rows[i][12], existingOtp, "Active");
+      }
+
+      if (nextLow === "confirmed" || nextLow === "shipped") {
+        srRes = pushOrderRowToShiprocket(rows[i]);
+        if (srRes && srRes.pushed && srRes.srRef) {
+          updatedTxn = srRes.srRef;
+          orderSheet.getRange(i + 1, 9).setValue(srRes.srRef);
+        } else if (srRes && !srRes.pushed) {
+          orderSheet.getRange(i + 1, 9).setValue("SR_ERR: " + String(srRes.error || srRes.reason || "Failed").slice(0, 140));
+        }
+      }
+
+      var hist = safeParseJSON(rows[i][16], []);
+      hist.push({ status: newStatus, time: nowIST() });
+      orderSheet.getRange(i + 1, 10).setValue(newStatus);
+      orderSheet.getRange(i + 1, 17).setValue(JSON.stringify(hist));
+      SpreadsheetApp.flush();
+
+      if (prevLow !== nextLow) {
+        dispatchOrderLifecycleNotification(ss, {
+          orderId: orderId,
+          customerName: rows[i][2],
+          phone: rows[i][3],
+          shippingAddress: rows[i][4],
+          items: rows[i][5],
+          total: rows[i][6],
+          payment: rows[i][7],
+          transactionId: updatedTxn,
+          email: rows[i][12],
+          estimatedDelivery: rows[i][15],
+          deliveryOtp: existingOtp
+        }, newStatus, String(rows[i][10] || ""));
+      }
+
+      return { success: true, orderId: orderId, status: newStatus, shiprocket: srRes, deliveryOtp: existingOtp };
+    }
+  }
+  return { success: false, error: "Order not found." };
+}
+
+function cancelCustomerOrder(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), orderSheet = ss.getSheetByName(SHEETS.ORDERS);
+  if (!orderSheet || orderSheet.getLastRow() < 2) return { success: false, error: "Not found." };
+  var sessionUser = verifyCustomerSessionToken(ss, data.email || "", data.phone || "", data.sessionToken);
+  if (!sessionUser) {
+    return { success: false, error: "Unauthorized session. Please login again." };
+  }
+  var orderId = String(data.orderId || "").trim(), rows = orderSheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === orderId) {
+      var ordPh = cleanPhone(rows[i][3] || "");
+      var ordEm = String(rows[i][12] || "").trim().toLowerCase();
+      var isOwner = (sessionUser.phone && ordPh === sessionUser.phone) ||
+                    (isRealEmail(sessionUser.email) && ordEm === sessionUser.email);
+      if (!isOwner) {
+        return { success: false, error: "Unauthorized: Order belongs to another account." };
+      }
+      if (String(rows[i][9] || "").toLowerCase().indexOf("cancel") !== -1) return { success: true };
+      var itemsArr = safeParseJSON(rows[i][11], []);
+      var reasonStr = String(data.reason || "Cancelled by customer");
+      syncStockWithProductsSheet(itemsArr, 1);
+      notifyWatchlistSubscribersOnStockIncrease(ss, itemsArr);
+      refundUsedCoinsOnCancel(ss, rows[i][12], rows[i][3], rows[i][13]);
+      if (rows[i][17]) logDeliveryOtpBackup(ss, orderId, rows[i][2], rows[i][3], rows[i][12], rows[i][17], "Cancelled");
+      var hist = safeParseJSON(rows[i][16], []);
+      hist.push({ status: "Cancelled", time: nowIST() });
+      orderSheet.getRange(i + 1, 10).setValue("Cancelled");
+      orderSheet.getRange(i + 1, 11).setValue(reasonStr);
+      orderSheet.getRange(i + 1, 17).setValue(JSON.stringify(hist));
+      SpreadsheetApp.flush();
+
+      dispatchOrderLifecycleNotification(ss, {
+        orderId: orderId,
+        customerName: rows[i][2],
+        phone: rows[i][3],
+        shippingAddress: rows[i][4],
+        items: rows[i][5],
+        total: rows[i][6],
+        payment: rows[i][7],
+        transactionId: rows[i][8],
+        email: rows[i][12],
+        estimatedDelivery: rows[i][15],
+        deliveryOtp: ""
+      }, "Cancelled", reasonStr);
+
+      return { success: true };
+    }
+  }
+  return { success: false, error: "Not found." };
+}
+
+function getCustomerOrders(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), orderSheet = ss.getSheetByName(SHEETS.ORDERS);
+  var email = String(data.email || "").trim().toLowerCase(), phone = cleanPhone(data.phone || "");
+  var rec = verifyCustomerSessionToken(ss, email, phone, data.sessionToken) || findUnifiedUserRow(ss, email, phone);
+  var orders = [];
+
+  var retSh = ensureSheetHeaders(ss, SHEETS.RETURNS, RETURN_HEADERS);
+  var refundRefByOrder = {};
+  if (retSh && retSh.getLastRow() >= 2) {
+    var rRows = retSh.getDataRange().getValues();
+    for (var r = 1; r < rRows.length; r++) {
+      var rOrdId = String(rRows[r][2] || "").trim();
+      var rRefId = String(rRows[r][15] || "").trim();
+      if (rOrdId && rRefId) refundRefByOrder[rOrdId] = rRefId;
+    }
+  }
+
+  if (orderSheet && orderSheet.getLastRow() >= 2) {
+    var rows = orderSheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      var stRow = String(rows[i][9] || "").trim();
+      if (stRow === "Pending Payment" || stRow === "Payment Failed") continue;
+      var rPh = cleanPhone(rows[i][3] || ""), rEm = String(rows[i][12] || "").trim().toLowerCase();
+      var matchEm = (email && rEm === email) || (rec && isRealEmail(rec.email) && rEm === rec.email);
+      var matchPh = (phone && rPh === phone) || (rec && rec.phone && rPh === rec.phone);
+      if (matchEm || matchPh) {
+        var oId = String(rows[i][0] || "");
+        orders.push({
+          orderId: oId, date: String(rows[i][1] || ""),
+          customerName: String(rows[i][2] || ""), phone: rPh,
+          shippingAddress: String(rows[i][4] || ""), items: String(rows[i][5] || ""),
+          total: Number(rows[i][6] || 0), payment: String(rows[i][7] || ""),
+          transactionId: String(rows[i][8] || ""),
+          status: String(rows[i][9] || "Processing"), itemsData: String(rows[i][11] || "[]"),
+          email: rEm, estimatedDelivery: String(rows[i][15] || ""),
+          statusHistory: safeParseJSON(rows[i][16], []),
+          deliveryOtp: String(rows[i][17] || ""),
+          refundRefId: refundRefByOrder[oId] || ""
+        });
+      }
+    }
+  }
+  return {
+    success: true, orders: orders,
+    wishlist: rec ? rec.wishlist : [], coins: rec ? rec.coins : 0,
+    totalSpent: rec ? rec.totalSpent : 0, referralCode: rec ? rec.referralCode : "",
+    name: rec ? rec.name : "", phone: rec ? rec.phone : phone,
+    savedAddress: rec ? rec.savedAddress : ""
+  };
+}
+
+function getAdminOrdersDashboard(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), orderSheet = ss.getSheetByName(SHEETS.ORDERS), orders = [];
+  if (orderSheet && orderSheet.getLastRow() >= 2) {
+    var rows = orderSheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      var stRow = String(rows[i][9] || "").trim();
+      if (stRow === "Pending Payment" || stRow === "Payment Failed") continue;
+      orders.push({
+        orderId: String(rows[i][0] || ""), date: String(rows[i][1] || ""),
+        customerName: String(rows[i][2] || ""), phone: cleanPhone(rows[i][3] || ""),
+        shippingAddress: String(rows[i][4] || ""), address: String(rows[i][4] || ""),
+        orderedItems: String(rows[i][5] || ""), items: String(rows[i][5] || ""),
+        totalAmount: Number(rows[i][6] || 0), total: Number(rows[i][6] || 0),
+        paymentMethod: String(rows[i][7] || ""), payment: String(rows[i][7] || ""),
+        transactionId: String(rows[i][8] || ""),
+        status: String(rows[i][9] || "Processing"), itemsData: String(rows[i][11] || "[]"),
+        email: String(rows[i][12] || ""), estimatedDelivery: String(rows[i][15] || ""),
+        statusHistory: safeParseJSON(rows[i][16], []),
+        deliveryOtp: String(rows[i][17] || "")
+      });
+    }
+  }
+  var retRes = getAdminReturnRequests(data);
+  var retMap = {};
+  (retRes.returnRequests || []).forEach(function(r) {
+    if (r.orderId && r.refundRefId) retMap[String(r.orderId)] = r.refundRefId;
+  });
+  for (var j = 0; j < orders.length; j++) {
+    if (retMap[orders[j].orderId]) orders[j].refundRefId = retMap[orders[j].orderId];
+  }
+  return { success: true, orders: orders, returnRequests: retRes.returnRequests || [], soldStock: computeSoldStock(orderSheet) };
+}
+
+function createCustomerReturnRequest(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.RETURNS, RETURN_HEADERS);
+  var reqId = "RET" + Date.now().toString().slice(-6);
+  var ordId = String(data.orderId || "").trim();
+  var prodId = String(data.productId || "").trim();
+  if (!ordId) return { success: false, error: "Order ID required." };
+
+  var photoUrls = uploadImagesToDriveFolder("RET_" + ordId + "_" + prodId, data.photos || []);
+  var rowVals = [
+    reqId,
+    nowIST(),
+    ordId,
+    prodId,
+    String(data.productTitle || "Product").trim(),
+    String(data.requestType || "Return").trim(),
+    Number(data.policyDays || 7),
+    String(data.replacementVariant || "").trim(),
+    String(data.reason || "").trim(),
+    String(data.email || "").trim().toLowerCase(),
+    cleanPhone(data.phone || ""),
+    "Requested",
+    String(data.refundUpi || "").trim(),
+    JSON.stringify(photoUrls),
+    String(data.paymentMethod || "COD").trim(),
+    ""
+  ];
+  sh.appendRow(rowVals);
+  SpreadsheetApp.flush();
+
+  dispatchReturnLifecycleNotification(ss, rowVals, "Requested", "", "");
+
+  return { success: true, requestId: reqId, photoUrls: photoUrls };
+}
+
+function getAdminReturnRequests(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var sh = ensureSheetHeaders(SpreadsheetApp.getActiveSpreadsheet(), SHEETS.RETURNS, RETURN_HEADERS), list = [];
+  if (sh && sh.getLastRow() >= 2) {
+    var rows = sh.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      var rawPhotos = safeParseJSON(rows[i][13], []);
+      var cleanPhotos = Array.isArray(rawPhotos) ? rawPhotos.map(resolveDriveUrl).filter(Boolean) : [];
+      list.push({
+        requestId: String(rows[i][0] || ""),
+        date: String(rows[i][1] || ""),
+        orderId: String(rows[i][2] || ""),
+        productId: String(rows[i][3] || ""),
+        productTitle: String(rows[i][4] || ""),
+        requestType: String(rows[i][5] || "Return"),
+        policyDays: Number(rows[i][6] || 7),
+        replacementVariant: String(rows[i][7] || ""),
+        reason: String(rows[i][8] || ""),
+        email: String(rows[i][9] || ""),
+        phone: cleanPhone(rows[i][10] || ""),
+        status: String(rows[i][11] || "Requested"),
+        refundUpi: String(rows[i][12] || ""),
+        photos: cleanPhotos,
+        paymentMethod: String(rows[i][14] || "COD"),
+        refundRefId: String(rows[i][15] || "")
+      });
+    }
+  }
+  return { success: true, returnRequests: list };
+}
+
+function updateReturnStatusAdmin(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SHEETS.RETURNS);
+  if (!sh || sh.getLastRow() < 2) return { success: false, error: "Not found." };
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === String(data.requestId).trim()) {
+      var prevStatusLow = String(rows[i][11] || "").trim().toLowerCase();
+      var nextStatus = String(data.status || "").trim();
+      var nextStatusLow = nextStatus.toLowerCase();
+      var reqTypeLow = String(rows[i][5] || "").trim().toLowerCase();
+      var refundRefStr = data.refundRefId !== undefined ? String(data.refundRefId).trim() : String(rows[i][15] || "").trim();
+
+      sh.getRange(i + 1, 12).setValue(nextStatus);
+      if (data.refundRefId !== undefined && String(data.refundRefId).trim() !== "") {
+        sh.getRange(i + 1, 16).setValue(String(data.refundRefId).trim());
+      }
+
+      var replacementOrderId = "";
+      if (reqTypeLow.indexOf("exchange") !== -1 && nextStatusLow.indexOf("approv") !== -1 && prevStatusLow.indexOf("approv") === -1) {
+        var origOrderId = String(rows[i][2] || "").trim();
+        var prodId = String(rows[i][3] || "").trim();
+        var prodTitle = String(rows[i][4] || "Exchange Item").trim();
+        var repVariant = String(rows[i][7] || "").trim();
+        var custEmail = String(rows[i][9] || "").trim();
+        var custPhone = cleanPhone(rows[i][10] || "");
+
+        var orderSheet = ensureSheetHeaders(ss, SHEETS.ORDERS, ORDERS_HEADERS);
+        var custName = "Customer";
+        var shipAddr = "";
+        var origItemImg = "";
+        var ordRows = orderSheet.getDataRange().getValues();
+        for (var o = 1; o < ordRows.length; o++) {
+          if (String(ordRows[o][0] || "").trim() === origOrderId) {
+            custName = String(ordRows[o][2] || custName).trim();
+            if (!custPhone) custPhone = cleanPhone(ordRows[o][3] || "");
+            shipAddr = String(ordRows[o][4] || "").trim();
+            if (!custEmail) custEmail = String(ordRows[o][12] || "").trim();
+            var oldItems = safeParseJSON(ordRows[o][11], []);
+            if (Array.isArray(oldItems) && oldItems.length) {
+              var matchedIt = oldItems.find(function(x) { return String(x.id || "") === prodId; }) || oldItems[0];
+              origItemImg = (matchedIt && matchedIt.image) || "";
+            }
+            break;
+          }
+        }
+
+        replacementOrderId = "EXC" + Date.now().toString().slice(-7);
+        var nowStr = nowIST();
+        var varParts = repVariant.split("/").map(function(s) { return s.trim(); }).filter(Boolean);
+        var repItemObj = [{
+          id: prodId,
+          title: prodTitle,
+          price: 0,
+          qty: 1,
+          image: origItemImg,
+          color: varParts[0] || "",
+          size: varParts[1] || varParts[0] || "",
+          variant: repVariant
+        }];
+        var itemSummary = prodTitle + (repVariant ? " (" + repVariant + ")" : "") + " x1 [Exchange for #" + origOrderId + "]";
+
+        orderSheet.appendRow([
+          replacementOrderId, nowStr, custName, custPhone, shipAddr,
+          itemSummary, 0, "Exchange Replacement", "EXCH:" + origOrderId,
+          "Processing", "", JSON.stringify(repItemObj),
+          custEmail || (custPhone + "@selaibazar.user"),
+          "Exchange Replacement (Req #" + String(rows[i][0]).trim() + ")",
+          "0", buildDeliveryDateRangeFromDays(3, 5),
+          JSON.stringify([{ status: "Processing", time: nowStr }]),
+          ""
+        ]);
+        sh.getRange(i + 1, 16).setValue("New Order: #" + replacementOrderId);
+        syncStockWithProductsSheet(repItemObj, -1);
+      }
+
+      SpreadsheetApp.flush();
+      dispatchReturnLifecycleNotification(ss, rows[i], nextStatus, refundRefStr, replacementOrderId);
+
+      return { success: true, replacementOrderId: replacementOrderId };
+    }
+  }
+  return { success: false, error: "Not found." };
+}
+
+function getAdminUsersList(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.USERS), users = [];
+  if (sh && sh.getLastRow() >= 2) {
+    var rows = sh.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      users.push({ email: String(rows[i][0] || ""), name: String(rows[i][1] || ""), phone: cleanPhone(rows[i][2] || ""), joinedDate: String(rows[i][3] || ""), provider: String(rows[i][4] || ""), coins: Number(rows[i][6] || 0), totalSpent: Number(rows[i][7] || 0), referralCode: String(rows[i][10] || ""), savedAddress: String(rows[i][13] || "") });
+    }
+  }
+  return { success: true, users: users };
+}
+
+function getAdminCouponsList(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.COUPONS), coupons = [];
+  if (sh && sh.getLastRow() >= 2) {
+    var rows = sh.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      coupons.push({ code: String(rows[i][0] || ""), type: String(rows[i][1] || "fixed"), value: Number(rows[i][2] || 0), minOrder: Number(rows[i][3] || 0), status: String(rows[i][5] || "Active") });
+    }
+  }
+  return { success: true, coupons: coupons };
+}
+
+function saveAdminCoupon(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var sh = ensureSheetHeaders(SpreadsheetApp.getActiveSpreadsheet(), SHEETS.COUPONS, ["Coupon Code", "Type", "Value", "Min Order", "Max Discount", "Status", "Assigned To", "Used By", "Used Date"]);
+  sh.appendRow([String(data.code || "").trim().toUpperCase(), String(data.type || "fixed"), Number(data.value || 0), Number(data.minOrder || 0), 0, "Active", "all", "", ""]);
+  return { success: true };
+}
+
+/* ============================================================================
+ * REVIEWS, REELS STATS, PRODUCT VIEWS & PUSH CAMPAIGNS
+ * ============================================================================ */
+function getGlobalReviewsAndStock() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var revSheet = ensureSheetHeaders(ss, SHEETS.REVIEWS, REVIEW_HEADERS);
+  var reviews = [];
+  if (revSheet && revSheet.getLastRow() >= 2) {
+    var rows = revSheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      var rawPhotos = safeParseJSON(rows[i][6], []);
+      var cleanPhotos = Array.isArray(rawPhotos) ? rawPhotos.map(resolveDriveUrl).filter(Boolean).slice(0, 1) : [];
+      var rawCellDate = rows[i][0];
+      var tsMs = (rawCellDate instanceof Date) ? rawCellDate.getTime() : NaN;
+      var dateStr = (rawCellDate instanceof Date)
+        ? Utilities.formatDate(rawCellDate, "Asia/Kolkata", "dd MMM yyyy, hh:mm a")
+        : String(rawCellDate || "");
+      var rawName = String(rows[i][2] || "").trim();
+      var safeName = (rawName && rawName.toLowerCase() !== "verified buyer") ? rawName : "SelaiBazar Customer";
+      reviews.push({
+        date: dateStr,
+        timestamp: isNaN(tsMs) ? "" : tsMs,
+        productId: String(rows[i][1] || ""),
+        customerName: safeName,
+        email: String(rows[i][3] || ""),
+        rating: Number(rows[i][4] || 5),
+        comment: String(rows[i][5] || ""),
+        photos: cleanPhotos,
+        orderId: String(rows[i][7] || ""),
+        likes: Math.max(0, Number(rows[i][8] || 0)),
+        reviewId: String(rows[i][9] || ("REV-" + i)),
+        dislikes: Math.max(0, Number(rows[i][10] || 0)),
+        isLive: true
+      });
+    }
+  }
+
+  var videoStats = {};
+  var vsSheet = ensureSheetHeaders(ss, SHEETS.VIDEO_STATS, ["Product ID", "Views Count", "Likes Count", "Last Updated"]);
+  if (vsSheet && vsSheet.getLastRow() >= 2) {
+    var vsRows = vsSheet.getDataRange().getValues();
+    for (var v = 1; v < vsRows.length; v++) {
+      var vPid = String(vsRows[v][0] || "").trim();
+      if (vPid) {
+        videoStats[vPid] = {
+          views: Math.max(0, Number(vsRows[v][1] || 0)),
+          likes: Math.max(0, Number(vsRows[v][2] || 0))
+        };
+      }
+    }
+  }
+
+  var promoOn = false, promoNote = "Festive Offer Active!";
+  var setSheet = ss.getSheetByName(SHEETS.SETTINGS);
+  if (setSheet && setSheet.getLastRow() >= 2) {
+    var sRows = setSheet.getDataRange().getValues();
+    for (var s = 1; s < sRows.length; s++) {
+      var k = String(sRows[s][0] || "").trim();
+      if (k === "Global Promo Enabled") promoOn = String(sRows[s][1] || "").trim().toLowerCase() === "yes";
+      if (k === "Promo Banner Note" && sRows[s][1]) promoNote = String(sRows[s][1]).trim();
+    }
+  }
+  var notifs = getActiveNotifications().notifications || [];
+  return {
+    success: true,
+    reviews: reviews,
+    videoStats: videoStats,
+    soldStock: computeSoldStock(ss.getSheetByName(SHEETS.ORDERS)),
+    notifications: notifs,
+    globalPromoEnabled: promoOn,
+    promoBannerNote: promoNote
+  };
+}
+
+function trackVideoEvent(data) {
+  var pid = String(data.productId || "").trim();
+  var evType = String(data.eventType || "view").trim().toLowerCase();
+  if (!pid) return { success: false, error: "Product ID missing." };
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.VIDEO_STATS, ["Product ID", "Views Count", "Likes Count", "Last Updated"]);
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === pid) {
+      var curViews = Math.max(0, Number(rows[i][1] || 0));
+      var curLikes = Math.max(0, Number(rows[i][2] || 0));
+      if (evType === "view") curViews += 1;
+      else if (evType === "like") curLikes += 1;
+      else if (evType === "unlike") curLikes = Math.max(0, curLikes - 1);
+      sh.getRange(i + 1, 2).setValue(curViews);
+      sh.getRange(i + 1, 3).setValue(curLikes);
+      sh.getRange(i + 1, 4).setValue(nowIST());
+      return { success: true, productId: pid, views: curViews, likes: curLikes };
+    }
+  }
+
+  var initViews = evType === "view" ? 1 : 0;
+  var initLikes = evType === "like" ? 1 : 0;
+  sh.appendRow([pid, initViews, initLikes, nowIST()]);
+  return { success: true, productId: pid, views: initViews, likes: initLikes };
+}
+
+function likeCustomerReview(data, metricCol) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.REVIEWS, REVIEW_HEADERS);
+  if (!sh || sh.getLastRow() < 2) return { success: false, error: "Reviews sheet empty." };
+
+  var targetRevId = String(data.reviewId || "").trim();
+  var pid = String(data.productId || "").trim();
+  var oid = String(data.orderId || "").trim();
+  var revEmail = String(data.reviewerEmail || "").trim().toLowerCase();
+  var delta = Number(data.delta || 1);
+  var likeRollbackDelta = Number(data.likeRollbackDelta || 0);
+  var dislikeRollbackDelta = Number(data.dislikeRollbackDelta || 0);
+
+  var rows = sh.getDataRange().getValues();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var rPid = String(rows[i][1] || "").trim();
+    var rEm = String(rows[i][3] || "").trim().toLowerCase();
+    var rOid = String(rows[i][7] || "").trim();
+    var rRevId = String(rows[i][9] || "").trim();
+
+    if (pid && rPid && pid !== rPid) continue;
+
+    var match = (targetRevId && rRevId && rRevId === targetRevId) ||
+                (oid && rOid && rOid === oid && rPid === pid) ||
+                (!targetRevId && !oid && revEmail && rEm === revEmail && rPid === pid);
+    if (match) {
+      var curVal = Math.max(0, Number(rows[i][metricCol - 1] || 0));
+      var nextVal = Math.max(0, curVal + delta);
+      sh.getRange(i + 1, metricCol).setValue(nextVal);
+
+      if (metricCol === 11 && likeRollbackDelta !== 0) {
+        var curLikes = Math.max(0, Number(rows[i][8] || 0));
+        sh.getRange(i + 1, 9).setValue(Math.max(0, curLikes + likeRollbackDelta));
+      } else if (metricCol === 9 && dislikeRollbackDelta !== 0) {
+        var curDislikes = Math.max(0, Number(rows[i][10] || 0));
+        sh.getRange(i + 1, 11).setValue(Math.max(0, curDislikes + dislikeRollbackDelta));
+      }
+
+      SpreadsheetApp.flush();
+      return { success: true, count: nextVal };
+    }
+  }
+  return { success: true, count: Math.max(0, delta) };
+}
+
+function trackProductView(data) {
+  var pid = String(data.productId || "").trim();
+  if (!pid) return { success: false, error: "Product ID missing." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.PRODUCT_VIEWS, ["Product ID", "Title", "Category", "Views Count", "Last Viewed"]);
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === pid) {
+      var nextViews = Math.max(0, Number(rows[i][3] || 0)) + 1;
+      sh.getRange(i + 1, 4).setValue(nextViews);
+      sh.getRange(i + 1, 5).setValue(nowIST());
+      return { success: true, productId: pid, views: nextViews };
+    }
+  }
+  sh.appendRow([pid, String(data.title || ""), String(data.category || ""), 1, nowIST()]);
+  return { success: true, productId: pid, views: 1 };
+}
+
+function uploadImagesToDriveFolder(prefixTag, photosArr) {
+  var urls = [];
+  if (!Array.isArray(photosArr) || !photosArr.length) return urls;
+  try {
+    var folders = DriveApp.getFoldersByName(CONFIG.REVIEW_DRIVE_FOLDER);
+    var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(CONFIG.REVIEW_DRIVE_FOLDER);
+    var safePrefix = String(prefixTag || "IMG").replace(/[^a-zA-Z0-9_-]/g, "");
+    for (var i = 0; i < Math.min(3, photosArr.length); i++) {
+      var item = String(photosArr[i] || "").trim();
+      if (!item) continue;
+      if (item.indexOf("http") === 0) {
+        urls.push(resolveDriveUrl(item));
+        continue;
+      }
+      var match = item.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) continue;
+      var mime = match[1];
+      var ext = mime.indexOf("png") !== -1 ? "png" : (mime.indexOf("webp") !== -1 ? "webp" : "jpg");
+      var bytes = Utilities.base64Decode(match[2]);
+      var blob = Utilities.newBlob(bytes, mime, safePrefix + "_" + Date.now() + "_" + (i + 1) + "." + ext);
+      var file = folder.createFile(blob);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      urls.push("https://lh3.googleusercontent.com/d/" + file.getId());
+    }
+  } catch (e) {}
+  return urls;
+}
+
+function submitVerifiedReview(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.REVIEWS, REVIEW_HEADERS);
+  var pid = String(data.productId || "").trim();
+  var oid = String(data.orderId || "").trim();
+  var custEmail = String(data.email || data.phone || "").trim();
+  var singlePhotoList = Array.isArray(data.photos) && data.photos.length ? [data.photos[0]] : [];
+  var uploadedUrls = uploadImagesToDriveFolder("REV_" + pid + (oid ? "_" + oid : ""), singlePhotoList).slice(0, 1);
+  var ratingVal = Math.min(5, Math.max(1, Number(data.rating || 5)));
+  var commentVal = String(data.comment || "").trim();
+  var nowDateObj = new Date();
+  var nowStr = nowIST();
+
+  if (sh.getLastRow() >= 2 && pid) {
+    var rows = sh.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      var rPid = String(rows[i][1] || "").trim();
+      var rEm = String(rows[i][3] || "").trim().toLowerCase();
+      var rOid = String(rows[i][7] || "").trim();
+
+      var isSameTarget = false;
+      if (oid) {
+        isSameTarget = (rOid === oid && rPid === pid);
+      } else {
+        isSameTarget = (!rOid && custEmail && rEm === custEmail.toLowerCase() && rPid === pid);
+      }
+
+      if (isSameTarget) {
+        var existingRevId = String(rows[i][9] || ("REV" + Date.now().toString().slice(-6)));
+        sh.getRange(i + 1, 1).setValue(nowStr);
+        sh.getRange(i + 1, 5).setValue(ratingVal);
+        sh.getRange(i + 1, 6).setValue(commentVal);
+        sh.getRange(i + 1, 7).setValue(JSON.stringify(uploadedUrls));
+        if (oid) sh.getRange(i + 1, 8).setValue(oid);
+        sh.getRange(i + 1, 10).setValue(existingRevId);
+        SpreadsheetApp.flush();
+        return { success: true, updated: true, reviewId: existingRevId, timestamp: nowDateObj.getTime(), photoUrls: uploadedUrls };
+      }
+    }
+  }
+
+  var newReviewId = "REV" + Date.now().toString().slice(-6) + Math.floor(10 + Math.random() * 89);
+  sh.appendRow([
+    nowStr,
+    pid,
+    String(data.customerName || "SelaiBazar Customer"),
+    custEmail,
+    ratingVal,
+    commentVal,
+    JSON.stringify(uploadedUrls),
+    oid,
+    0,
+    newReviewId,
+    0
+  ]);
+  SpreadsheetApp.flush();
+  return { success: true, reviewId: newReviewId, timestamp: nowDateObj.getTime(), photoUrls: uploadedUrls };
+}
+
+function getActiveNotifications() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.NOTIFICATIONS);
+  if (!sh || sh.getLastRow() < 2) return { success: true, notifications: [] };
+  var rows = sh.getDataRange().getValues(), list = [];
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var st = String(rows[i][5] || "").toLowerCase();
+    if (st === "yes" || st === "active") {
+      list.push({ id: rows[i][0] || ("N" + i), title: rows[i][1], message: rows[i][2], link: rows[i][3], badge: rows[i][4], status: "Yes", date: rows[i][6], image: resolveDriveUrl(rows[i][7] || ""), couponCode: String(rows[i][8] || "").trim().toUpperCase() });
+    }
+  }
+  return { success: true, notifications: list };
+}
+
+function registerPushSubscriber(data) {
+  var sh = ensureSheetHeaders(SpreadsheetApp.getActiveSpreadsheet(), SHEETS.PUSH_SUBSCRIBERS, ["Subscriber ID", "Updated Date", "Customer Name", "Email", "Phone", "Device ID", "Platform", "FCM Push Token", "Permission Status", "Top Search Category", "Recent Search Keywords", "Last Auto-Push Date", "Preferred Active Hour", "Wishlist Product IDs", "Sent Wishlist IDs", "Last Wishlist Push Date"]);
+  var em = String(data.email || "").trim().toLowerCase(), ph = cleanPhone(data.phone || ""), dev = String(data.deviceId || "").trim();
+  var rows = sh.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var matchDev = dev && String(rows[i][5] || "").trim() === dev;
+    var matchEm = em && String(rows[i][3] || "").trim().toLowerCase() === em;
+    var matchPh = ph && cleanPhone(rows[i][4] || "") === ph;
+    if (matchEm || matchPh || matchDev) {
+      sh.getRange(i + 1, 2).setValue(nowIST());
+      if (data.name) sh.getRange(i + 1, 3).setValue(String(data.name));
+      if (isRealEmail(em)) sh.getRange(i + 1, 4).setValue(em);
+      if (ph.length === 10) sh.getRange(i + 1, 5).setValue(ph);
+      if (dev) sh.getRange(i + 1, 6).setValue(dev);
+      if (data.fcmToken) sh.getRange(i + 1, 8).setValue(String(data.fcmToken));
+      if (data.permissionStatus) sh.getRange(i + 1, 9).setValue(String(data.permissionStatus));
+      if (data.topCategory) sh.getRange(i + 1, 10).setValue(String(data.topCategory));
+      if (data.recentKeywords) sh.getRange(i + 1, 11).setValue(String(data.recentKeywords));
+      if (data.wishlistData !== undefined) sh.getRange(i + 1, 14).setValue(String(data.wishlistData));
+      return { success: true };
+    }
+  }
+  sh.appendRow(["SUB" + Date.now().toString().slice(-7), nowIST(), String(data.name || "Customer"), em, ph, dev, String(data.platform || "Web"), String(data.fcmToken || ""), String(data.permissionStatus || "Allowed"), String(data.topCategory || ""), String(data.recentKeywords || ""), "", 19, String(data.wishlistData || "[]"), "[]", ""]);
+  return { success: true };
+}
+
+function getPushSubscriberStats() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.PUSH_SUBSCRIBERS);
+  if (!sh || sh.getLastRow() < 2) return { success: true, totalAllowed: 0 };
+  var rows = sh.getDataRange().getValues(), cnt = 0;
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][8] || "").toLowerCase() === "allowed") cnt++;
+  }
+  return { success: true, totalAllowed: cnt };
+}
+
+function handleAdminPushCampaignApi(data) {
+  if (!isAdminAuthorized(data)) return { success: false, error: "Unauthorized." };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureSheetHeaders(ss, SHEETS.NOTIFICATIONS, ["Notification ID", "Title", "Message", "Link", "Badge", "Status", "Date", "Image URL", "Coupon Code"]);
+  var badgeVal = String(data.badge || "OFFER").trim().toUpperCase();
+  var title = String(data.title || "");
+  var message = String(data.message || "");
+  var targetLink = String(data.targetLink || CONFIG.STORE_DOMAIN);
+  var imgUrl = resolveDriveUrl(data.imageUrl || "");
+
+  sh.appendRow([
+    "NTF" + Date.now().toString().slice(-7),
+    title,
+    message,
+    targetLink,
+    badgeVal,
+    "Yes",
+    nowIST(),
+    imgUrl,
+    String(data.couponCode || "").trim().toUpperCase()
+  ]);
+
+  var subSheet = ss.getSheetByName(SHEETS.PUSH_SUBSCRIBERS);
+  var pushedCount = 0;
+  if (subSheet && subSheet.getLastRow() >= 2) {
+    var sRows = subSheet.getDataRange().getValues();
+    for (var i = 1; i < sRows.length; i++) {
+      var fcmTok = String(sRows[i][7] || "").trim();
+      var perm = String(sRows[i][8] || "").toLowerCase();
+      if (fcmTok && perm === "allowed") {
+        if (sendFcmWebPushToToken(fcmTok, title, message, targetLink, imgUrl)) {
+          pushedCount++;
+          subSheet.getRange(i + 1, 12).setValue(nowIST());
+        }
+      }
+    }
+  }
+
+  return { success: true, badge: badgeVal, pushedCount: pushedCount };
+}
+
+/* ============================================================================
+ * HTTP ENTRYPOINTS (doGet / doPost)
+ * ============================================================================ */
+function doGet(e) { return handleReq(e); }
+function doPost(e) { return handleReq(e); }
+
+function handleReq(e) {
+  var data = {};
+  if (e && e.parameter) { for (var k in e.parameter) data[k] = e.parameter[k]; }
+  if (e && e.postData && e.postData.contents) {
+    try {
+      var j = JSON.parse(e.postData.contents);
+      for (var key in j) data[key] = j[key];
+      /* PhonePe Server-to-Server (S2S) Callback Handler */
+      if (j && j.response && !j.action) {
+        var decodedStr = Utilities.newBlob(Utilities.base64Decode(j.response)).getDataAsString();
+        var cbObj = safeParseJSON(decodedStr, {});
+        var cbTxnId = (cbObj && cbObj.data && cbObj.data.merchantTransactionId) || "";
+        if (cbTxnId) {
+          return jsonResponse(verifyPhonePePayment({ merchantTransactionId: cbTxnId }));
+        }
+      }
+      /* Shiprocket Webhook Live Status Auto-Sync */
+      if (j && !j.action && (j.awb || j.current_status || j.shipment_status)) {
+        return jsonResponse(handleShiprocketWebhookPayload(j));
+      }
+    } catch (err) {}
+  }
+  var action = String(data.action || "").trim();
+  switch (action) {
+    case "admin_login": return jsonResponse(handleMainAdminLogin(data));
+    case "get_all_orders": return jsonResponse(getAdminOrdersDashboard(data));
+    case "CREATE_RETURN_REQUEST": return jsonResponse(createCustomerReturnRequest(data));
+    case "get_returns": return jsonResponse(getAdminReturnRequests(data));
+    case "update_return_status": return jsonResponse(updateReturnStatusAdmin(data));
+    case "get_users": return jsonResponse(getAdminUsersList(data));
+    case "get_coupons": return jsonResponse(getAdminCouponsList(data));
+    case "save_coupon": return jsonResponse(saveAdminCoupon(data));
+    case "validate_coupon": return jsonResponse(validatePromoCoupon(data));
+    case "register_push_subscriber": return jsonResponse(registerPushSubscriber(data));
+    case "get_push_stats": return jsonResponse(getPushSubscriberStats());
+    case "send_push_campaign": return jsonResponse(handleAdminPushCampaignApi(data));
+    case "generateOTP": return jsonResponse(sendWhatsAppOTP(data));
+    case "verifyOTP": return jsonResponse(verifyWhatsAppOTP(data));
+    case "send_direct_email_login_otp": return jsonResponse(sendDirectEmailLoginOTP(data));
+    case "verify_direct_email_login_otp": return jsonResponse(verifyDirectEmailLoginOTP(data));
+    case "send_email_verification_otp": return jsonResponse(sendEmailVerificationOTP(data));
+    case "verify_email_verification_otp": return jsonResponse(verifyEmailVerificationOTP(data));
+    case "save_user": return jsonResponse(handleUserAuthSync(data));
+    case "update_profile": return jsonResponse(updateUserProfile(data));
+    case "SYNC_WISHLIST": {
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (!verifyCustomerSessionToken(ss, data.email || "", data.phone || "", data.sessionToken)) {
+        return jsonResponse({ success: false, error: "Unauthorized session." });
+      }
+      var rec = findUnifiedUserRow(ss, data.email || "", data.phone || "");
+      if (rec) ss.getSheetByName(SHEETS.USERS).getRange(rec.rowNum, 6).setValue(String(data.wishlistData || "[]"));
+      return jsonResponse({ success: true });
+    }
+    case "ORDER": return jsonResponse(createNewOrder(data));
+    case "initiate_phonepe_payment": return jsonResponse(initiatePhonePePayment(data));
+    case "verify_phonepe_payment": return jsonResponse(verifyPhonePePayment(data));
+    case "get_orders": return jsonResponse(getCustomerOrders(data));
+    case "CANCEL_ORDER": return jsonResponse(cancelCustomerOrder(data));
+    case "update_order_status": return jsonResponse(updateOrderStatusAdmin(data));
+    case "trigger_watchlist_restock": {
+      if (!isAdminAuthorized(data)) return jsonResponse({ success: false, error: "Unauthorized." });
+      notifyWatchlistSubscribersOnStockIncrease(SpreadsheetApp.getActiveSpreadsheet(), data.items || []);
+      return jsonResponse({ success: true });
+    }
+    case "LIVE_CHAT_BACKUP": return jsonResponse(saveLiveChatBackup(data));
+    case "save_chat_log": return jsonResponse(saveOrderChatLog(data));
+    case "get_chat_logs": return jsonResponse(getOrderChatLogs(data));
+    case "check_serviceability": return jsonResponse(checkServiceabilityWithShiprocket(data));
+    case "get_reviews": return jsonResponse(getGlobalReviewsAndStock());
+    case "track_video_event": return jsonResponse(trackVideoEvent(data));
+    case "LIKE_REVIEW": return jsonResponse(likeCustomerReview(data, 9));
+    case "DISLIKE_REVIEW": return jsonResponse(likeCustomerReview(data, 11));
+    case "TRACK_PRODUCT_VIEW": return jsonResponse(trackProductView(data));
+    case "REVIEW": return jsonResponse(submitVerifiedReview(data));
+    case "get_notifications": return jsonResponse(getActiveNotifications());
+    default: return jsonResponse({ success: true, status: "SelaiBazar Webhook Active" });
+  }
+}

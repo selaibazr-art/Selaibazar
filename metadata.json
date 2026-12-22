@@ -1,0 +1,6 @@
+{
+  "name": "SelaiBazar",
+  "description": "SelaiBazar e-commerce Android app connected to Google Sheets backend with auto notifications, Coins rewards, checkout & order tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
